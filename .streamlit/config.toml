@@ -1,0 +1,7 @@
+# Streamlit 官方配置 — 彻底关闭启动时交互统计收集
+[browser]
+gatherUsageStats = false
+
+[server]
+headless = true
+runOnSave = false

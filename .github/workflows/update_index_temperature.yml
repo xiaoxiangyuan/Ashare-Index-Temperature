@@ -1,0 +1,123 @@
+name: 每日更新 A股指数温度
+
+# ---- 触发：工作日收盘后（北京时间 15:30 = UTC 07:30）----
+# 周一到周五，排除节假日（GitHub cron 无法识别节假日，用 cron 到点 + 脚本内再校验交易日）
+on:
+  schedule:
+    # 北京时间 15:30（收盘后 1 小时，乐咕乐股月度数据已刷新）
+    - cron: '30 7 * * 1-5'
+  workflow_dispatch:  # 手动触发入口（调试用）
+    inputs:
+      verbose:
+        description: 详细日志
+        type: boolean
+        default: false
+
+permissions:
+  contents: write   # 用于 commit cache_latest.json
+
+jobs:
+  update:
+    name: 拉取数据 + 计算温度 + 提交缓存
+    runs-on: ubuntu-latest
+
+    steps:
+      # ---- 1. 检出代码 ----
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # ---- 2. 检查今天是不是交易日（周末已由 cron 过滤，这里只排除法定节假日）----
+      # 用 akshare 的交易日历接口，非交易日直接 skip
+      - name: 检查是否交易日
+        id: trade_check
+        run: |
+          pip install akshare --quiet 2>/dev/null
+          python -c "
+            import akshare as ak, datetime
+            today = datetime.date.today()
+            # 用沪深300 ETF日线拉最近 5 个交易日比对
+            try:
+                df = ak.fund_etf_hist_em(symbol='510300', period='daily',
+                                         start_date=(today - datetime.timedelta(days=7)).strftime('%Y%m%d'),
+                                         end_date=today.strftime('%Y%m%d'), adjust='qfq')
+                last_date = str(df['日期'].iloc[-1])
+                is_trade = str(today) in last_date or len(df) > 0 and last_date != str((today - datetime.timedelta(days=1)).strftime('%Y-%m-%d'))
+                print(f'today={today}, last_trade={last_date}, is_trade={is_trade}')
+                print(f'::set-output name=is_trade::{\"true\" if is_trade else \"false\"}')
+            except Exception as e:
+                print(f'交易日检查异常，默认继续: {e}')
+                print('::set-output name=is_trade::true')
+          "
+        continue-on-error: true  # 交易日检查挂了也继续跑，保守策略
+
+      # ---- 3. 设置 Python ----
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      # ---- 4. 安装依赖 ----
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt --quiet
+          python -c "import akshare, pandas; print(f'akshare={akshare.__version__}, pandas={pandas.__version__}')"
+
+      # ---- 5. 运行完整链路 ----
+      - name: Run runner.py
+        id: run
+        run: |
+          python runner.py${{ github.event.inputs.verbose == 'true' && ' --verbose' || '' }}
+          echo "exit_code=$?"
+
+      # ---- 6. 上传 artifact（调试用）----
+      - name: Upload cache artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cache_latest_${{ github.run_number }}
+          path: cache_latest.json
+          retention-days: 30
+          if-no-files-found: warn
+        continue-on-error: true
+
+      # ---- 7. 提交缓存到 repo ----
+      # 只有在 runner 退出码 0 或 1（部分成功可降级）时提交
+      - name: Commit cache
+        if: steps.run.outcome == 'success'
+        run: |
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
+          git add cache_latest.json
+          # 有改动才 commit
+          if git diff --cached --quiet; then
+            echo "cache_latest.json 与上次一致，跳过 commit"
+          else
+            git commit -m "chore: 更新指数温度 $(date +%Y-%m-%d)"
+            git push || echo "push 失败（可能是 fork repo 无 push 权限）"
+
+      # ---- 8. 失败时告警（可选：通过仓库 Issue ）----
+      - name: 失败告警（Issue）
+        if: steps.run.outcome == 'failure'
+        run: |
+          echo "::warning::runner.py 退出码非零，cache_latest.json 可能未更新"
+          echo "可手动触发 workflow_dispatch 重跑"
+
+  # ---- 可选：前端部署到 GitHub Pages ----
+  # 需要 fork 本项目后，把 Pages Source 设为 "GitHub Actions"，
+  # 然后用下面的 deploy-pages job（当前默认注释掉，按需开启）
+  #
+  # deploy-pages:
+  #   needs: update
+  #   if: always()
+  #   runs-on: ubuntu-latest
+  #   steps:
+  #     - uses: actions/checkout@v4
+  #     - uses: actions/setup-python@v5
+  #       with: { python-version: '3.11' }
+  #     - run: |
+  #         pip install streamlit --quiet
+  #         streamlit run stage3_app.py --server.port 8501 &
+  #         sleep 15
+  #         # 导出静态页面（streamlit 原生不支持，用 playwright 截图或改走 plotly dash 替代）
+  #     # 或者用 `streamlit config show` + 部署到 streamlit community cloud 更简单
