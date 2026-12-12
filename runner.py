@@ -79,6 +79,18 @@ def _print_summary(results: list[IndexTempResult], elapsed: float) -> None:
     print("=" * 70)
 
 
+def _github_actions_output(key: str, value: str) -> None:
+    """GitHub Actions set-output（兼容新的 GITHUB_OUTPUT 机制）"""
+    import os
+    gh_output = os.environ.get("GITHUB_OUTPUT")
+    if gh_output:
+        try:
+            with open(gh_output, "a", encoding="utf-8") as f:
+                f.write(f"{key}={value}\n")
+        except Exception:
+            pass
+
+
 def run(verbose: bool = False, write: bool = True) -> int:
     """完整链路，返回退出码"""
     _setup_logging(verbose)
@@ -171,4 +183,7 @@ def build_argparser() -> argparse.ArgumentParser:
 
 if __name__ == "__main__":
     args = build_argparser().parse_args()
-    sys.exit(run(verbose=args.verbose, write=not args.no_write))
+    rc = run(verbose=args.verbose, write=not args.no_write)
+    # GitHub Actions set-output：让后续 step 根据 exit_code 决定要不要 commit
+    _github_actions_output("exit_code", str(rc))
+    sys.exit(rc)

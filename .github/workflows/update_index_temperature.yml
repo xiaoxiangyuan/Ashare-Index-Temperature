@@ -65,11 +65,19 @@ jobs:
           python -c "import akshare, pandas; print(f'akshare={akshare.__version__}, pandas={pandas.__version__}')"
 
       # ---- 5. 运行完整链路 ----
+      # runner.py 通过 set-output 输出 exit_code：
+      #   0 = 全部成功   1 = 部分指数失败（缓存已更新，降级可用）   2 = 致命失败
       - name: Run runner.py
         id: run
+        continue-on-error: true   # exit_code=1 是正常降级，不算 job 失败
         run: |
           python runner.py${{ github.event.inputs.verbose == 'true' && ' --verbose' || '' }}
-          echo "exit_code=$?"
+          echo "脚本退出码: $?"
+          # 注意：runner.py 内部已通过 GITHUB_OUTPUT 输出 exit_code
+
+      # ---- 5.5 打印 exit_code 供调试 ----
+      - name: 检查退出码
+        run: echo "runner.py exit_code = ${{ steps.run.outputs.exit_code }}"
 
       # ---- 6. 上传 artifact（调试用）----
       - name: Upload cache artifact
@@ -82,26 +90,25 @@ jobs:
         continue-on-error: true
 
       # ---- 7. 提交缓存到 repo ----
-      # 只有在 runner 退出码 0 或 1（部分成功可降级）时提交
+      # exit_code 0 或 1 都 commit（1 = 部分失败但缓存已更新）
       - name: Commit cache
-        if: steps.run.outcome == 'success'
+        if: steps.run.outputs.exit_code == '0' || steps.run.outputs.exit_code == '1'
         run: |
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
           git add cache_latest.json
-          # 有改动才 commit
           if git diff --cached --quiet; then
             echo "cache_latest.json 与上次一致，跳过 commit"
           else
-            git commit -m "chore: 更新指数温度 $(date +%Y-%m-%d)"
+            git commit -m "chore: 更新指数温度 $(date +%Y-%m-%d) (exit_code=${{ steps.run.outputs.exit_code }})"
             git push || echo "push 失败（可能是 fork repo 无 push 权限）"
 
-      # ---- 8. 失败时告警（可选：通过仓库 Issue ）----
-      - name: 失败告警（Issue）
-        if: steps.run.outcome == 'failure'
+      # ---- 8. 致命失败告警 ----
+      - name: 致命失败告警（exit_code=2）
+        if: steps.run.outputs.exit_code == '2'
         run: |
-          echo "::warning::runner.py 退出码非零，cache_latest.json 可能未更新"
-          echo "可手动触发 workflow_dispatch 重跑"
+          echo "::error::runner.py exit_code=2（致命失败），cache_latest.json 未更新"
+          echo "::warning::可能原因：akshare 接口全挂 / 网络断 / 写缓存崩溃"
 
   # ---- 可选：前端部署到 GitHub Pages ----
   # 需要 fork 本项目后，把 Pages Source 设为 "GitHub Actions"，
