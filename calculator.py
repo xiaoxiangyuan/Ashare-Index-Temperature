@@ -5,6 +5,8 @@
 历史窗口优先全历史，样本不足5年的加"样本不足"标签。
 """
 
+from __future__ import annotations  # 让 Optional/List 等注解延迟求值，兼容 Python 3.11
+
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta

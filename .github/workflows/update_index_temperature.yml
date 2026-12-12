@@ -102,6 +102,7 @@ jobs:
           else
             git commit -m "chore: 更新指数温度 $(date +%Y-%m-%d) (exit_code=${{ steps.run.outputs.exit_code }})"
             git push || echo "push 失败（可能是 fork repo 无 push 权限）"
+          fi
 
       # ---- 8. 致命失败告警 ----
       - name: 致命失败告警（exit_code=2）
