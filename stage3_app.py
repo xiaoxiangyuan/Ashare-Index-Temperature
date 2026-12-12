@@ -1,32 +1,23 @@
 """
-阶段3：Streamlit 前端
-====================
+v2.0 Streamlit 前端 — 多维估值仪表盘
+====================================
 运行: streamlit run stage3_app.py
-数据源: 直接读 cache_latest.json（阶段2产物）
-       如果缓存不存在，会提示先跑 stage2_main.py
-
-颜色语义（全局冻结）:
-  🟢 低估  temperature <= 25   #22c55e
-  🟡 中性  25 < temp < 75     #f59e0b
-  🔴 高估  temperature >= 75   #ef4444
-  ⚪ 数据不足 / stale          #6b7280
+数据源: cache_latest.json (v2 schema)
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import time
+from datetime import datetime
 from pathlib import Path
 
 import streamlit as st
 import pandas as pd
 
-from cache_writer import read_cache, write_cache
-from config import TEMPERATURE_HIGH, TEMPERATURE_LOW
-
-# ---- 配置 ----
 st.set_page_config(
-    page_title="A股指数温度表",
+    page_title="A股指数温度表 v2.0",
     page_icon="🌡️",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -34,114 +25,228 @@ st.set_page_config(
 
 CACHE_PATH = Path(__file__).parent / "cache_latest.json"
 
-# 冻结的颜色 -> 含义映射表（经验教训：避免颜色语义漂移）
-COLOR_MAP = {
-    "低估": "#22c55e",
-    "中性": "#f59e0b",
-    "高估": "#ef4444",
-    "数据不足": "#6b7280",
-    "拉取失败": "#6b7280",
-}
+COLOR_MAP = {"低估": "#22c55e", "中性": "#f59e0b", "高估": "#ef4444",
+             "数据不足": "#6b7280", "拉取失败": "#6b7280"}
+STATUS_ICON = {"低估": "🟢", "中性": "🟡", "高估": "🔴",
+               "数据不足": "⚪", "拉取失败": "❌"}
 
-STATUS_ICON = {
-    "低估": "🟢",
-    "中性": "🟡",
-    "高估": "🔴",
-    "数据不足": "⚪",
-    "拉取失败": "❌",
-}
+logger = logging.getLogger(__name__)
 
 
 # ------------------------------------------------------------
 # 数据层
 # ------------------------------------------------------------
 
-@st.cache_data(ttl=60)  # 60秒内不重复读磁盘
-def load_data(path: str) -> dict | None:
-    """读缓存 JSON，阶段2产物。"""
-    return read_cache(Path(path))
+@st.cache_data(ttl=60)
+def load_cache(path: str) -> dict | None:
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception as e:
+        logger.warning(f"缓存读取失败: {e}")
+        return None
 
 
 def trigger_refresh():
-    """从源数据重新拉一次（点按钮触发）"""
-    from fetcher import fetch_all
-    from calculator import calculate_all
-
-    raws = fetch_all()
-    results = calculate_all(raws)
-    write_cache(results, CACHE_PATH)
+    from runner_plus import run as run_v2
+    import sys
+    rc = run_v2(verbose=False, write=True)
     st.cache_data.clear()
-    return read_cache(CACHE_PATH)
+    return load_cache(str(CACHE_PATH))
 
 
 # ------------------------------------------------------------
-# 组件：温度计卡片
+# 小组件：温度计条
 # ------------------------------------------------------------
 
-def _thermometer_css(temp: float, color: str) -> str:
-    """
-    纯 CSS 温度计（0-100 度）：
-    [  [|||||  ]    ]  数字
-    0               100
-    """
+def _thermometer_bar(temp: float | None, color: str) -> str:
+    if temp is None:
+        return ""
     pct = max(0, min(100, temp))
     return f"""
     <div style="position:relative; height:22px; background:#e5e7eb; border-radius:11px; overflow:hidden;">
-      <div style="width:{pct}%; height:100%; background:{color};
-                  border-radius:11px; transition:width .6s ease-out;"></div>
-      <div style="position:absolute; inset:0; display:flex; align-items:center;
-                  justify-content:space-between; padding:0 10px;
-                  font-size:11px; color:#374151; font-weight:500;">
+      <div style="width:{pct}%; height:100%; background:{color}; border-radius:11px; transition:width .6s;"></div>
+      <div style="position:absolute; inset:0; display:flex; align-items:center; justify-content:space-between;
+                  padding:0 10px; font-size:11px; color:#374151; font-weight:500;">
         <span>0</span><span>{temp:.1f}°</span><span>100</span>
       </div>
-    </div>
-    """
+    </div>"""
 
 
-def _percentile_bar(label: str, pct: float | None) -> str:
-    """PE/PB 分位小条"""
+def _mini_bar(label: str, pct: float | None, color: str = "#3b82f6",
+              note: str = "", negative: bool = False) -> str:
+    """小分位条（ERP 支持反向）"""
     if pct is None:
-        return f"<div style='color:#9ca3af; font-size:12px;'>{label}: 暂无数据</div>"
+        val_str = "N/A"
+        bar_html = ""
+    else:
+        val_str = f"{pct:.1f}%"
+        direction = "(越低=越优)" if negative else ""
+        bar_html = f"""
+        <div style="height:6px; background:#f3f4f6; border-radius:3px; margin-top:3px;">
+          <div style="width:{pct}%; height:100%; background:{color}; border-radius:3px;"></div>
+        </div>"""
+        note = f" <span style='font-size:10px; color:#9ca3af;'>{direction}{note}</span>"
     return f"""
-    <div style="font-size:12px; color:#4b5563; margin:2px 0;">
-      {label}: <b>{pct:.1f}%</b>
-      <div style="height:6px; background:#f3f4f6; border-radius:3px; margin-top:2px;">
-        <div style="width:{pct}%; height:100%; background:#3b82f6; border-radius:3px;"></div>
-      </div>
-    </div>
-    """
+    <div style="font-size:12px; color:#4b5563; margin:4px 0;">
+      <b>{label}</b>: <span style="font-weight:600;">{val_str}</span>{note}
+      {bar_html}
+    </div>"""
 
+
+def _zscore_pill(label: str, z: float | None) -> str:
+    """标准差偏离小 pill"""
+    if z is None:
+        color = "#d1d5db"
+        text = "N/A"
+    elif z <= -1.0:
+        color = "#dcfce7"  # 绿色底（低 PE）
+        text = f"{label} {z:+.2f}σ"
+    elif z >= 1.0:
+        color = "#fee2e2"  # 红色底（高 PE）
+        text = f"{label} {z:+.2f}σ"
+    else:
+        color = "#e0e7ff"  # 蓝色底（中性）
+        text = f"{label} {z:+.2f}σ"
+    return f'<span style="background:{color}; padding:2px 10px; border-radius:10px; font-size:11px; color:#374151;">{text}</span>'
+
+
+def _section_zone_color(temp: float | None, crowd: float | None) -> tuple[str, str]:
+    """
+    条件区域：
+      - 估值低(≤25) + 拥挤低(≤20) → 🟢 安全区
+      - 估值不低(≥50) + 拥挤高(≥90) → 🔴 风险区
+      - 其他 → 🟡 中性
+    """
+    if temp is None:
+        return "#6b7280", "⚪ 数据不足"
+    if crowd is not None and temp <= 25 and crowd <= 20:
+        return "#22c55e", "🟢 安全区（估值低 + 拥挤低）"
+    if crowd is not None and temp >= 50 and crowd >= 90:
+        return "#ef4444", "🔴 风险区（估值不低 + 拥挤高）"
+    if crowd is None:
+        if temp <= 25: return "#22c55e", "🟢 低估"
+        if temp >= 75: return "#ef4444", "🔴 高估"
+        return "#f59e0b", "🟡 中性（拥挤度待确认）"
+    if temp <= 25: return "#22c55e", "🟢 低估"
+    if temp >= 75: return "#ef4444", "🔴 高估"
+    return "#f59e0b", "🟡 中性"
+
+
+# ------------------------------------------------------------
+# 多维卡片渲染
+# ------------------------------------------------------------
 
 def render_index_card(ind: dict) -> None:
-    """渲染单只指数的温度卡片"""
+    """v2.0 多维估值卡片"""
+    # --- 核心值 ---
+    temp_primary = ind.get("composite_temperature")  # 三元加权（新）
+    temp_old     = ind.get("temperature")             # 双因子（兼容）
+    is_fallback  = ind.get("fallback_mode", False)
+
+    # 展示用温度：优先三元加权；没有则降级双因子
+    temp_display = temp_primary if temp_primary is not None else temp_old
     status = ind.get("status", "数据不足")
     color  = COLOR_MAP.get(status, "#6b7280")
     icon   = STATUS_ICON.get(status, "⚪")
-    temp   = ind.get("temperature")
 
-    # 标签区
+    # --- 区域判定 ---
+    zone_color, zone_label = _section_zone_color(
+        temp_display, ind.get("crowding_percentile")
+    )
+
+    # --- 标签区 ---
     badges: list[str] = []
+    if is_fallback:
+        badges.append('<span style="background:#fef3c7; color:#92400e; padding:2px 8px; border-radius:10px; font-size:11px;">🔄 降级双因子</span>')
     if ind.get("is_proxy"):
-        badges.append('<span style="background:#fef3c7; color:#92400e; padding:2px 8px; border-radius:10px; font-size:11px;">替代口径</span>')
+        badges.append('<span style="background:#e0e7ff; color:#3730a3; padding:2px 8px; border-radius:10px; font-size:11px;">替代口径</span>')
     if ind.get("sample_insufficient"):
         badges.append('<span style="background:#fee2e2; color:#991b1b; padding:2px 8px; border-radius:10px; font-size:11px;">样本不足</span>')
     if ind.get("stale"):
         badges.append('<span style="background:#f3f4f6; color:#374151; padding:2px 8px; border-radius:10px; font-size:11px;">stale</span>')
-    if ind.get("error"):
-        badges.append(f'<span style="background:#fee2e2; color:#991b1b; padding:2px 8px; border-radius:10px; font-size:11px;">{ind["error"][:20]}</span>')
 
-    temp_html = (
-        f'<span style="font-size:40px; font-weight:700; color:{color};">{temp:.1f}</span>'
-        if temp is not None
-        else '<span style="font-size:28px; font-weight:600; color:#9ca3af;">--</span>'
-    )
-    thermometer = _thermometer_css(temp, color) if temp is not None else ""
+    # --- 温度数字 ---
+    if temp_display is not None:
+        temp_big = f'<span style="font-size:44px; font-weight:800; color:{color};">{temp_display:.1f}</span>'
+        if is_fallback:
+            temp_sub = '<span style="font-size:11px; color:#92400e;">（样本不足，回退双因子）</span>'
+        else:
+            temp_sub = f'<span style="font-size:11px; color:#6b7280;">三元加权 PE×40%+PB×40%+ERP×20%</span>'
+    else:
+        temp_big = '<span style="font-size:28px; font-weight:600; color:#9ca3af;">--</span>'
+        temp_sub = ''
 
+    thermometer = _thermometer_bar(temp_display, color) if temp_display is not None else ""
+
+    # --- 预警标签 ---
+    warn_html = ""
+    warnings = ind.get("warnings", [])
+    if warnings:
+        warn_items = "".join(
+            f'<div style="background:#fef2f2; color:#b91c1c; padding:3px 10px; border-radius:8px; font-size:11px; margin:2px 0;">⚠️ {w}</div>'
+            for w in warnings
+        )
+        warn_html = f'<div style="margin-top:8px;">{warn_items}</div>'
+
+    # --- PE/PB 标准差 ---
+    pe_z_pill = _zscore_pill("PE", ind.get("pe_std_dev"))
+    pb_z_pill = _zscore_pill("PB", ind.get("pb_std_dev"))
+
+    # --- ERP 区 ---
+    erp_html = ""
+    erp_pct = ind.get("erp_percentile")
+    erp_val = ind.get("current_erp")
+    if erp_pct is not None:
+        erp_html = f"""
+        <div style="background:#f0f9ff; border-radius:8px; padding:8px 12px; margin-top:8px;">
+          <div style="font-size:11px; color:#0369a1; font-weight:600;">💹 股债性价比 (ERP)</div>
+          <div style="font-size:18px; font-weight:700; color:#0c4a6e;">
+            {erp_val * 100:.2f}% <span style="font-size:11px; font-weight:400; color:#64748b;">(1/PE-TTM - r₁₀y)</span>
+          </div>
+          {_mini_bar("ERP 历史分位", erp_pct, "#0ea5e9", negative=True)}
+          <div style="font-size:10px; color:#64748b;">
+            当前 10Y 国债收益率: <b>{ind.get('current_yield_10y', '--')}%</b>
+          </div>
+        </div>"""
+    else:
+        erp_html = f"""
+        <div style="background:#f3f4f6; border-radius:8px; padding:8px 12px; margin-top:8px; color:#9ca3af; font-size:12px;">
+          💹 ERP 分位: N/A（三元加权自动降级）
+        </div>"""
+
+    # --- 股息率 ---
+    div_html = ""
+    if ind.get("dividend_yield") is not None:
+        d = ind["dividend_yield"]
+        d_pct = ind.get("dividend_pct")
+        div_html = f"""
+        <div style="display:flex; align-items:center; gap:10px; font-size:12px;">
+          <span style="color:#6b7280;">💰 股息率</span>
+          <span style="font-weight:600; color:#374151;">{d:.2f}%</span>
+          {_mini_bar("历史分位", d_pct, "#8b5cf6") if d_pct is not None else '<span style="color:#9ca3af; font-size:11px;">分位暂缺</span>'}
+        </div>"""
+    else:
+        div_html = '<div style="font-size:12px; color:#9ca3af;">💰 股息率: N/A（数据源暂缺）</div>'
+
+    # --- 拥挤度 ---
+    crowd_html = ""
+    crowd_pct = ind.get("crowding_percentile")
+    if crowd_pct is not None:
+        crowd_html = _mini_bar("🎯 拥挤度 (ETF换手率)", crowd_pct,
+                               "#f97316",
+                               note="", negative=False)
+    else:
+        crowd_html = '<div style="font-size:12px; color:#9ca3af;">🎯 拥挤度: N/A（数据源暂缺）</div>'
+
+    # --- 拼接卡片 ---
     card_html = f"""
     <div style="
       background:white; border-radius:14px; padding:18px 22px;
-      box-shadow:0 2px 12px rgba(0,0,0,.08); border-top:6px solid {color};
-      height:100%;">
+      box-shadow:0 2px 12px rgba(0,0,0,.08);
+      border-top:6px solid {zone_color}; height:100%;">
+
+      <!-- 顶部：名称 + 状态 + 区域 -->
       <div style="display:flex; justify-content:space-between; align-items:flex-start;">
         <div>
           <div style="font-size:16px; font-weight:600; color:#111827;">{ind['name']}</div>
@@ -150,146 +255,158 @@ def render_index_card(ind: dict) -> None:
           </div>
         </div>
         <div style="text-align:right;">
-          {temp_html}
+          {temp_big}
           <div style="font-size:12px; color:{color}; font-weight:600; margin-top:-4px;">
             {icon} {status}
           </div>
         </div>
       </div>
+      <div style="font-size:10px; color:#9ca3af; margin-top:2px;">{temp_sub}</div>
+
+      <!-- 温度计 -->
       <div style="margin:12px 0 6px;">{thermometer}</div>
-      <div style="display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-top:10px;">
-        {_percentile_bar("PE 分位", ind.get("pe_percentile"))}
-        {_percentile_bar("PB 分位", ind.get("pb_percentile"))}
+
+      <!-- 区域标签 -->
+      <div style="background:{zone_color}22; border-left:3px solid {zone_color};
+                  padding:4px 10px; border-radius:4px; font-size:11px; font-weight:600;
+                  color:{zone_color}; margin:4px 0;">
+        {zone_label}
       </div>
-      <div style="font-size:11px; color:#9ca3af; margin-top:10px;">
-        PE={ind.get('pe_latest','--')}, PB={ind.get('pb_latest','--')}
+
+      <!-- PE/PB/标准差 -->
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:8px;">
+        {_mini_bar("PE 分位", ind.get("pe_percentile"), "#3b82f6")}
+        {_mini_bar("PB 分位", ind.get("pb_percentile"), "#8b5cf6")}
       </div>
+      <div style="display:flex; gap:6px; margin-top:6px;">
+        {pe_z_pill}
+        {pb_z_pill}
+      </div>
+
+      <!-- ERP 板块 -->
+      {erp_html}
+
+      <!-- 股息率 + 拥挤度（并排） -->
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:10px;">
+        <div>{div_html}</div>
+        <div>{crowd_html}</div>
+      </div>
+
+      <!-- 预警标签 -->
+      {warn_html}
+
+      <!-- 标签 -->
       <div style="margin-top:8px; display:flex; gap:4px; flex-wrap:wrap;">
         {"".join(badges)}
       </div>
-    </div>
-    """
+    </div>"""
+
     st.markdown(card_html, unsafe_allow_html=True)
 
 
 # ------------------------------------------------------------
-# 主界面
+# 主界面块
 # ------------------------------------------------------------
 
-def render_freshness_banner(payload: dict, indices: list[dict]) -> None:
-    """
-    顶部数据新鲜度/容错警告条。
-    - global_stale（runner.py 所有指数失败）→ 红色严重警告
-    - 部分指数 stale / error → 黄色降级警告
-    - 数据日陈旧（>30天，月频）→ 蓝色温和提醒
-    """
-    from datetime import datetime, timezone, timedelta
-
-    banner_shown = False
-
-    # 1) 整体失败
-    if payload.get("global_stale"):
-        err = payload.get("global_error", "数据拉取失败")
-        st.error(
-            f"🔴 **整体数据失败！** {err}\n\n"
-            f"当前展示的缓存可能是旧数据，请勿据此决策。"
-            f"请点击侧边栏「重新拉取并刷新」或等下次定时任务。"
-        )
-        banner_shown = True
-
-    # 2) 部分指数 stale / error
-    stale_list = [i for i in indices if i.get("stale")]
-    err_list   = [i for i in indices if i.get("error")]
-    if stale_list or err_list:
-        lines = []
-        for i in stale_list:
-            lines.append(f"- 🔶 {i['name']}：数据陈旧（{i.get('error','旧值沿用')}）")
-        for i in err_list:
-            lines.append(f"- ❌ {i['name']}：{i['error']}")
-        st.warning(
-            f"⚠️ **以下指数异常，已降级展示旧值：**\n\n" + "\n".join(lines) +
-            "\n\n其他指数数据正常。"
-        )
-        banner_shown = True
-
-    # 3) 数据新鲜度（用最新数据日 vs 今天，月频则 30 天为阈值）
-    latest_date = max(
-        (datetime.strptime(i["latest_date"], "%Y-%m-%d")
-         for i in indices if i.get("latest_date")),
-        default=None,
-    )
-    if latest_date is not None:
-        days = (datetime.now() - latest_date).days
-        if days > 30:
-            st.info(f"📌 最新数据日距今 **{days} 天**（月频更新，正常）")
-        elif days > 7:
-            st.info(f"📌 最新数据日距今 **{days} 天**")
-        # 否则不显示（当天或昨天更新）
-
-    if banner_shown:
-        st.divider()
-
-
 def render_header(payload: dict) -> None:
-    """顶部标题 + 状态栏"""
     col_title, col_status = st.columns([3, 1])
     with col_title:
-        st.title("🌡️ A股指数温度表")
+        st.title("🌡️ A股指数温度表 v2.0")
         st.caption(
-            f"温度 = PE历史分位 × 50% + PB历史分位 × 50%  "
-            f"·  数据源：{payload.get('source','--')}  "
+            f"**三元加权温度** = PE历史分位 × 40% + PB历史分位 × 40% + **股债性价比(ERP)历史分位** × 20%"
+            f" ·  数据源：{payload.get('source','--')}  "
             f"·  历史窗口：近 {payload.get('window_years','--')} 年"
+        )
+        st.caption(
+            "🧭 **专业框架**：拒绝单一数字结论，温度 × 标准差偏离 × 股债性价比 × 拥挤度 交叉验证"
         )
     with col_status:
         st.metric("更新时间", payload.get("update_date", "--"))
         st.caption(payload.get("update_time", ""))
 
 
-def render_summary(indices: list[dict]) -> None:
-    """概览统计：低估/中性/高估 计数 + 温度阈值说明"""
+def render_summary_v2(indices: list[dict]) -> None:
+    """v2.0 概览：区域计数 + 三元/降级 + 拥挤度统计"""
     low  = [i for i in indices if i.get("status") == "低估"]
     mid  = [i for i in indices if i.get("status") == "中性"]
     high = [i for i in indices if i.get("status") == "高估"]
+    fallback = [i for i in indices if i.get("fallback_mode")]
+    crowd_ok = [i for i in indices if i.get("crowding_status") == "OK"]
+    safe_zone = [i for i in indices
+                 if i.get("composite_temperature") is not None
+                 and i.get("composite_temperature") <= 25
+                 and i.get("crowding_percentile") is not None
+                 and i["crowding_percentile"] <= 20]
+    risk_zone = [i for i in indices
+                 if i.get("composite_temperature") is not None
+                 and i.get("composite_temperature") >= 50
+                 and i.get("crowding_percentile") is not None
+                 and i["crowding_percentile"] >= 90]
 
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("🟢 低估", len(low), help=f"温度 ≤ {TEMPERATURE_LOW}°")
-    c2.metric("🟡 中性", len(mid), help=f"{TEMPERATURE_LOW}° < 温度 < {TEMPERATURE_HIGH}°")
-    c3.metric("🔴 高估", len(high), help=f"温度 ≥ {TEMPERATURE_HIGH}°")
-    c4.metric("📊 总指数", len(indices))
+    c1.metric("🟢 低估", len(low), help="温度 ≤ 25°")
+    c2.metric("🟡 中性", len(mid), help="25° < 温度 < 75°")
+    c3.metric("🔴 高估", len(high), help="温度 ≥ 75°")
+    c4.metric("📊 总数", len(indices), help=f"三元加权: {len(indices)-len(fallback)} | 降级双因子: {len(fallback)}")
 
-    # 阈值说明条
+    # 区域计数
+    if crowd_ok:
+        z1, z2, z3 = st.columns(3)
+        z1.metric("🟢 安全区", len(safe_zone), help="估值低 + 拥挤低 → 配置舒适区")
+        z2.metric("🔴 风险区", len(risk_zone), help="估值不低 + 拥挤极高 → 警惕过热")
+        z3.metric("🎯 拥挤度已覆盖", f"{len(crowd_ok)}/{len(indices)}", help="ETF 换手率代理")
+
+    # 阈值说明
     st.markdown(f"""
-    <div style="background:#f9fafb; border-left:4px solid #3b82f6; padding:10px 16px;
-                border-radius:4px; font-size:13px; color:#374151; margin:8px 0 18px;">
-      <b>阈值说明：</b>
-      温度 ≤ {TEMPERATURE_LOW}° → 🟢 低估（PE/PB 处于历史低位，适合买入）　|　
-      {TEMPERATURE_LOW}° < 温度 < {TEMPERATURE_HIGH}° → 🟡 中性（合理区间）　|　
-      温度 ≥ {TEMPERATURE_HIGH}° → 🔴 高估（PE/PB 处于历史高位，注意风险）
-    </div>
-    """, unsafe_allow_html=True)
+    <div style="background:#f9fafb; border-left:4px solid #3b82f6; padding:12px 16px;
+                border-radius:4px; font-size:13px; color:#374151; margin:10px 0 20px;">
+      <b>🧭 估值判定框架 v2.0：</b><br>
+      ① <b>三元加权温度</b>（PE×40 + PB×40 + ERP×20）是核心锚点<br>
+      ② <b>标准差偏离</b> 识别「温度中性但绝对估值极端」的背离<br>
+      ③ <b>ERP 历史分位</b> 衡量股债性价比（分位越低股票相对债券越有吸引力）<br>
+      ④ <b>拥挤度</b>（ETF 换手率代理）判断「便宜但无人要」还是「贵且大家抢」
+    </div>""", unsafe_allow_html=True)
+
+
+def render_freshness_banner(payload: dict, indices: list[dict]) -> None:
+    """v2 适配的 freshness banner"""
+    stale_list = [i for i in indices if i.get("stale")]
+    err_list = [i for i in indices if i.get("error")]
+    crowd_na = [i for i in indices if i.get("crowding_percentile") is None]
+    div_na = [i for i in indices if i.get("dividend_yield") is None]
+
+    if stale_list or err_list:
+        lines = []
+        for i in stale_list:
+            lines.append(f"- 🔶 {i['name']}：数据陈旧（乐咕乐股回退缓存）")
+        for i in err_list:
+            lines.append(f"- ❌ {i['name']}：{i['error'][:40]}")
+        st.warning(f"⚠️ **以下指数异常，已降级展示旧值：**\n\n" + "\n".join(lines))
+
+    na_notes = []
+    if crowd_na:
+        na_notes.append(f"拥挤度接口暂缺 ({len(crowd_na)} 只 ETF 换手率未获取)")
+    if div_na:
+        na_notes.append(f"股息率历史分位暂缺 (乐咕乐股 stock_a_gxl_lg 接口不可用)")
+    if na_notes:
+        st.info("💡 **以下辅助维度暂缺，不影响主估值引擎：**\n\n- " + "\n- ".join(na_notes))
 
 
 def render_cards_section(indices: list[dict]) -> None:
-    """温度计卡片区，每行 2-3 个自适应"""
-    st.subheader("🌡️ 温度卡片")
+    st.subheader("🌡️ 多维估值卡片")
 
-    # 按温度升序（最低估在前），阶段2已排序；允许用户反转
     col_sort1, col_sort2 = st.columns([1, 5])
     with col_sort1:
-        sort_dir = st.radio(
-            "排序",
-            ["温度升序（最低估在前）", "温度降序"],
-            index=0,
-            label_visibility="collapsed",
-        )
+        sort_dir = st.radio("排序", ["温度升序（最低估在前）", "温度降序"],
+                            index=0, label_visibility="collapsed")
     sorted_indices = sorted(
         indices,
-        key=lambda i: (i.get("temperature") if i.get("temperature") is not None else 999),
+        key=lambda i: (i.get("composite_temperature") if i.get("composite_temperature") is not None
+                       else (i.get("temperature") if i.get("temperature") is not None else 999)),
         reverse=(sort_dir == "温度降序"),
     )
 
-    # 网格布局：3 列自适应
-    n_cols = 3
+    n_cols = 2  # v2 卡片更宽，2 列更舒适
     rows = [sorted_indices[i:i + n_cols] for i in range(0, len(sorted_indices), n_cols)]
     for row in rows:
         cols = st.columns(n_cols)
@@ -298,25 +415,29 @@ def render_cards_section(indices: list[dict]) -> None:
                 render_index_card(ind)
 
 
-def render_detail_table(indices: list[dict]) -> None:
-    """底部明细表（可展开）"""
+def render_detail_table_v2(indices: list[dict]) -> None:
+    """v2 全部指标明细"""
     with st.expander("📋 全部指标明细（点击展开）", expanded=False):
         rows = []
         for i in indices:
             rows.append({
-                "名称":        i["name"],
-                "代码":        i["code"],
-                "温度":        f"{i.get('temperature','--')}",
-                "PE分位":      f"{i.get('pe_percentile','--')}",
-                "PB分位":      f"{i.get('pb_percentile','--')}",
-                "状态":        i["status"],
-                "PE当前值":    i.get("pe_latest", "--"),
-                "PB当前值":    i.get("pb_latest", "--"),
-                "样本年限":    f"{i.get('sample_years',0):.1f}",
-                "数据日":      i.get("latest_date", "--"),
-                "替代口径":    "是" if i.get("is_proxy") else "",
-                "样本不足":    "是" if i.get("sample_insufficient") else "",
-                "stale":       "是" if i.get("stale") else "",
+                "名称":             i["name"],
+                "状态":             i.get("status", "--"),
+                "三元加权温度":     f"{i.get('composite_temperature','--')}",
+                "双因子温度":       f"{i.get('temperature','--')}",
+                "降级":             "是" if i.get("fallback_mode") else "",
+                "PE分位":           f"{i.get('pe_percentile','--')}",
+                "PB分位":           f"{i.get('pb_percentile','--')}",
+                "ERP分位":          f"{i.get('erp_percentile','--')}",
+                "ERP当前值":        f"{i.get('current_erp','--')}",
+                "PE标准差":         f"{i.get('pe_std_dev','--')}",
+                "PB标准差":         f"{i.get('pb_std_dev','--')}",
+                "股息率":           f"{i.get('dividend_yield','--')}",
+                "股息率分位":       f"{i.get('dividend_pct','--')}",
+                "拥挤度分位":       f"{i.get('crowding_percentile','--')}",
+                "10Y国债":          f"{i.get('current_yield_10y','--')}%",
+                "样本年限":         f"{i.get('sample_years',0):.1f}",
+                "预警":             "、".join(i.get("warnings", []))[:50],
             })
         df = pd.DataFrame(rows)
 
@@ -325,18 +446,16 @@ def render_detail_table(indices: list[dict]) -> None:
 
         st.dataframe(
             df.style.map(_color_status, subset=["状态"]),
-            use_container_width=True,
-            hide_index=True,
+            use_container_width=True, hide_index=True,
         )
 
 
-def render_sidebar():
-    """侧边栏：刷新 + 缓存信息"""
+def render_sidebar_v2():
     with st.sidebar:
         st.header("⚙️ 控制面板")
 
         if st.button("🔄 重新拉取并刷新", type="primary", use_container_width=True):
-            with st.spinner("正在从乐咕乐股接口拉取..."):
+            with st.spinner("正在拉取 PE/PB + 国债收益率 + 辅助维度..."):
                 payload = trigger_refresh()
             st.success("✅ 已刷新！")
             time.sleep(0.8)
@@ -345,18 +464,38 @@ def render_sidebar():
         st.divider()
         st.caption("💡 数据缓存：60秒")
         st.caption("📂 缓存文件：cache_latest.json")
-        st.caption("🤖 可配合 GitHub Actions 每日自动更新")
+        st.caption("🤖 GitHub Actions 每日 15:30 (UTC+8) 自动更新")
+
+        st.divider()
+        with st.expander("🧮 计算方法 v2.0", expanded=False):
+            st.markdown("""
+            ```
+            三元加权温度 = PE分位 × 40%
+                         + PB分位 × 40%
+                         + ERP分位 × 20%
+
+            ERP = 1/PE_TTM - r_10y
+            ```
+            - **PE/PB 口径**：乐咕乐股滚动市盈率 / 市值加权市净率
+            - **10Y 国债收益率**：bond_zh_us_yield_em（中证全历史）
+            - **分位算法**：`pd.rank(pct=True)` 历史排名
+            - **标准差偏离**：(当前值 - 历史均值) / 历史标准差
+            - **拥挤度**：ETF 换手率历史分位（可用即接入，不可用则 N/A）
+            - **股息率**：stock_a_gxl_lg（可用即接入，不可用则 N/A）
+            - **降级条件**：样本 < 10 年 或 ERP 缺失 → 回退双因子 PE×50+PB×50
+            """)
 
         st.divider()
         st.markdown("""
-        **计算方法：**
-        ```
-        温度 = PE历史分位 × 50%
-             + PB历史分位 × 50%
-        ```
-        - PE 口径：滚动市盈率（TTM）
-        - PB 口径：市值加权市净率
-        - 分位算法：`pd.rank(pct=True)` 历史排名
+        **🧭 估值判定交叉验证**
+
+        | 维度 | 信号 |
+        |------|------|
+        | 温度 | 锚定当前估值区间 |
+        | ERP 分位 | 股票 vs 债券吸引力 |
+        | PE z-score | 背离预警（温度中性但绝对水位极端） |
+        | 拥挤度 | 便宜无人要 vs 贵且大家抢 |
+        | 股息率 | 底仓安全垫 |
         """)
 
 
@@ -365,33 +504,47 @@ def render_sidebar():
 # ------------------------------------------------------------
 
 def main():
-    render_sidebar()
+    render_sidebar_v2()
 
-    payload = load_data(str(CACHE_PATH))
+    payload = load_cache(str(CACHE_PATH))
     if payload is None:
         st.error("""
-        ❌ 找不到缓存文件 `cache_latest.json`。
+        ❌ 找不到 `cache_latest.json`。
 
-        请先运行阶段2：
+        请先运行：
         ```powershell
-        python stage2_main.py
+        python runner_plus.py
         ```
         """)
         st.stop()
 
     indices = payload.get("indices", [])
     if not indices:
-        st.warning("缓存文件存在但 indices 为空，"
-                   "可能是所有指数拉取失败，请检查数据源。")
-        # 即使空也渲染 freshness banner（可能有 global_stale）
-        render_freshness_banner(payload, indices)
+        st.warning("缓存文件存在但 indices 为空，请检查数据源。")
         st.stop()
+
+    # 自动识别 schema 版本
+    has_composite = any(i.get("composite_temperature") is not None for i in indices)
 
     render_freshness_banner(payload, indices)
     render_header(payload)
-    render_summary(indices)
+
+    if has_composite:
+        render_summary_v2(indices)
+    else:
+        # 兼容旧 schema
+        low = [i for i in indices if i.get("status") == "低估"]
+        mid = [i for i in indices if i.get("status") == "中性"]
+        high = [i for i in indices if i.get("status") == "高估"]
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("🟢 低估", len(low))
+        c2.metric("🟡 中性", len(mid))
+        c3.metric("🔴 高估", len(high))
+        c4.metric("📊 总数", len(indices))
+        st.info("💡 当前使用旧 schema，建议先运行 `python runner_plus.py` 升级到 v2.0")
+
     render_cards_section(indices)
-    render_detail_table(indices)
+    render_detail_table_v2(indices)
 
 
 if __name__ == "__main__":
