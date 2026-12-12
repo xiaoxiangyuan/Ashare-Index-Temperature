@@ -64,22 +64,20 @@ jobs:
           pip install -r requirements.txt --quiet
           python -c "import akshare, pandas; print(f'akshare={akshare.__version__}, pandas={pandas.__version__}')"
 
-      # ---- 5. 运行完整链路 ----
-      # runner.py 通过 set-output 输出 exit_code：
-      #   0 = 全部成功   1 = 部分指数失败（缓存已更新，降级可用）   2 = 致命失败
-      - name: Run runner.py
+      # ---- 5. 运行完整链路（v2.0 升级版）----
+      # runner_plus.py 输出 v2 schema 的 cache_latest.json（三元加权温度 + ERP + 标准差偏离 + 背离预警）
+      # exit_code: 0 = 全部成功   1 = 部分指数降级   2 = 致命
+      - name: Run runner_plus.py
         id: run
-        continue-on-error: true   # exit_code=1 是正常降级，不算 job 失败
+        continue-on-error: true
         run: |
-          python runner.py${{ github.event.inputs.verbose == 'true' && ' --verbose' || '' }}
+          python runner_plus.py${{ github.event.inputs.verbose == 'true' && ' -v' || '' }}
           echo "脚本退出码: $?"
-          # 注意：runner.py 内部已通过 GITHUB_OUTPUT 输出 exit_code
 
-      # ---- 5.5 打印 exit_code 供调试 ----
       - name: 检查退出码
-        run: echo "runner.py exit_code = ${{ steps.run.outputs.exit_code }}"
+        run: echo "runner_plus.py exit_code = ${{ steps.run.outputs.exit_code }}"
 
-      # ---- 6. 上传 artifact（调试用）----
+      # ---- 6. 上传 artifact ----
       - name: Upload cache artifact
         uses: actions/upload-artifact@v4
         with:
@@ -90,7 +88,6 @@ jobs:
         continue-on-error: true
 
       # ---- 7. 提交缓存到 repo ----
-      # exit_code 0 或 1 都 commit（1 = 部分失败但缓存已更新）
       - name: Commit cache
         if: steps.run.outputs.exit_code == '0' || steps.run.outputs.exit_code == '1'
         run: |
@@ -100,16 +97,16 @@ jobs:
           if git diff --cached --quiet; then
             echo "cache_latest.json 与上次一致，跳过 commit"
           else
-            git commit -m "chore: 更新指数温度 $(date +%Y-%m-%d) (exit_code=${{ steps.run.outputs.exit_code }})"
-            git push || echo "push 失败（可能是 fork repo 无 push 权限）"
+            git commit -m "chore: 更新指数温度 $(date +%Y-%m-%d) v2.0 (exit_code=${{ steps.run.outputs.exit_code }})"
+            git push || echo "push 失败"
           fi
 
       # ---- 8. 致命失败告警 ----
       - name: 致命失败告警（exit_code=2）
         if: steps.run.outputs.exit_code == '2'
         run: |
-          echo "::error::runner.py exit_code=2（致命失败），cache_latest.json 未更新"
-          echo "::warning::可能原因：akshare 接口全挂 / 网络断 / 写缓存崩溃"
+          echo "::error::runner_plus.py exit_code=2（致命失败）"
+          echo "::warning::可能原因：数据源全挂 / 写缓存崩溃"
 
   # ---- 可选：前端部署到 GitHub Pages ----
   # 需要 fork 本项目后，把 Pages Source 设为 "GitHub Actions"，

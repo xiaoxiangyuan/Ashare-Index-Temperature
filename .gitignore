@@ -1,25 +1,19 @@
+# 本地缓存（GitHub Actions 容器里没有）
+_cache_plus/
+*.parquet
+_cache_bond_10y.parquet
+
 # Python
 __pycache__/
 *.pyc
 *.pyo
-*.egg-info/
+
+# 环境
+.env
 .venv/
 venv/
 
 # IDE
 .vscode/
 .idea/
-*.swp
-
-# OS
-.DS_Store
-Thumbs.db
-
-# Streamlit
-.streamlit/secrets.toml
-
-# Python cache runner
-runner.py.log
-
-# pip cache
-pip-wheel-metadata/
+.trae/
