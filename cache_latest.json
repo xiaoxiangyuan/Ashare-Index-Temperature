@@ -4,7 +4,7 @@
   "updated_at": "2026-12-13",
   "source": "akshare/legu",
   "window_years": 10,
-  "upgrade": "v2.0-multidimensional",
+  "upgrade": "v2.1-strategy",
   "description": "三元加权温度 = PE×40% + PB×40% + ERP×20%",
   "count": 5,
   "indices": [
@@ -35,7 +35,18 @@
       "sample_insufficient": false,
       "latest_date": "2026-12-11",
       "stale": false,
-      "error": ""
+      "error": "",
+      "strategy": {
+        "suggested_position_max": 70,
+        "buy_multiplier": 1.5,
+        "action_label": "定投/加仓",
+        "signal_reasons": [
+          "当前温度 24°（<30°），启动左侧定投，建议 1.5 倍买入",
+          "⚠️ 拥挤度暂缺（ETF 换手率接口未获取），卖出信号（狂热预警）暂不触发"
+        ],
+        "golden_pit": false,
+        "frenzy_alert": false
+      }
     },
     {
       "code": "000852",
@@ -64,7 +75,17 @@
       "sample_insufficient": false,
       "latest_date": "2026-12-11",
       "stale": false,
-      "error": ""
+      "error": "",
+      "strategy": {
+        "suggested_position_max": 40,
+        "buy_multiplier": null,
+        "action_label": "持有/网格",
+        "signal_reasons": [
+          "⚠️ 拥挤度暂缺（ETF 换手率接口未获取），卖出信号（狂热预警）暂不触发"
+        ],
+        "golden_pit": false,
+        "frenzy_alert": false
+      }
     },
     {
       "code": "000300",
@@ -93,7 +114,17 @@
       "sample_insufficient": false,
       "latest_date": "2026-12-11",
       "stale": false,
-      "error": ""
+      "error": "",
+      "strategy": {
+        "suggested_position_max": 40,
+        "buy_multiplier": null,
+        "action_label": "持有/网格",
+        "signal_reasons": [
+          "拥挤度分位: 74%"
+        ],
+        "golden_pit": false,
+        "frenzy_alert": false
+      }
     },
     {
       "code": "000905",
@@ -122,7 +153,17 @@
       "sample_insufficient": false,
       "latest_date": "2026-12-11",
       "stale": false,
-      "error": ""
+      "error": "",
+      "strategy": {
+        "suggested_position_max": 15,
+        "buy_multiplier": null,
+        "action_label": "观望/减仓",
+        "signal_reasons": [
+          "拥挤度分位: 90%"
+        ],
+        "golden_pit": false,
+        "frenzy_alert": false
+      }
     },
     {
       "code": "000016",
@@ -151,7 +192,17 @@
       "sample_insufficient": false,
       "latest_date": "2026-12-11",
       "stale": false,
-      "error": ""
+      "error": "",
+      "strategy": {
+        "suggested_position_max": 15,
+        "buy_multiplier": null,
+        "action_label": "观望/减仓",
+        "signal_reasons": [
+          "⚠️ 拥挤度暂缺（ETF 换手率接口未获取），卖出信号（狂热预警）暂不触发"
+        ],
+        "golden_pit": false,
+        "frenzy_alert": false
+      }
     }
   ]
 }

@@ -60,6 +60,22 @@ def _serialize_one(r: CompositeIndexResult) -> dict:
 
         "stale":                  r.stale,
         "error":                  r.error,
+
+        # ===== 策略引擎 =====
+        "strategy": {
+            "suggested_position_max": getattr(r, "strategy", None).suggested_position_max
+                if getattr(r, "strategy", None) else 0,
+            "buy_multiplier":        getattr(r, "strategy", None).buy_multiplier
+                if getattr(r, "strategy", None) else None,
+            "action_label":          getattr(r, "strategy", None).action_label
+                if getattr(r, "strategy", None) else "观望/网格",
+            "signal_reasons":        getattr(r, "strategy", None).signal_reasons
+                if getattr(r, "strategy", None) else [],
+            "golden_pit":            getattr(r, "strategy", None).golden_pit
+                if getattr(r, "strategy", None) else False,
+            "frenzy_alert":          getattr(r, "strategy", None).frenzy_alert
+                if getattr(r, "strategy", None) else False,
+        },
     }
 
 

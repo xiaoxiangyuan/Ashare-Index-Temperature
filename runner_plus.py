@@ -61,6 +61,18 @@ def run(verbose: bool = False, write: bool = True) -> int:
     logger.info("🧮 Step 3: 完整多维估值计算")
     results = compute_all(raws, bond_df)
 
+    # --- Step 3.5: 策略引擎 ---
+    logger.info("🎯 Step 3.5: 交易策略引擎 (仓位建议 + 买卖信号)")
+    from strategy import attach_strategy
+    attach_strategy(results)
+    for r in results:
+        s = getattr(r, "strategy", None)
+        if s is not None:
+            logger.info(f"   {r.name_display:<22} → 仓位上限 {s.suggested_position_max}%  "
+                        f"| {s.action_label}"
+                        f"{' | 🎯黄金坑' if s.golden_pit else ''}"
+                        f"{' | ⚠️狂热预警' if s.frenzy_alert else ''}")
+
     # --- Step 4: 写缓存 ---
     if write:
         logger.info("💾 Step 4: cache_latest.json (v2 schema)")

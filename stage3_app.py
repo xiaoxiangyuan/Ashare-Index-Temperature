@@ -134,11 +134,122 @@ def _section_zone_color(temp: float | None, crowd: float | None) -> tuple[str, s
 
 
 # ------------------------------------------------------------
-# 多维卡片渲染
+# 策略板块渲染（独立函数，方便单独修改）
+# ------------------------------------------------------------
+
+def _render_strategy_block(ind: dict) -> str:
+    """
+    从 ind.get("strategy", {}) 取策略字段 → 渲染策略+仓位板块
+    即使 strategy 缺失 / action_label 为默认值，也显示出来保证 UI 一致
+    """
+    strat = ind.get("strategy", {}) or {}
+    position_max = strat.get("suggested_position_max", 0)
+    action_label = strat.get("action_label", "观望/网格")
+    buy_mult     = strat.get("buy_multiplier")
+    golden_pit   = strat.get("golden_pit", False)
+    frenzy       = strat.get("frenzy_alert", False)
+    reasons      = strat.get("signal_reasons", [])
+
+    # 仓位进度条（按 0-100 着色）
+    if position_max >= 70:   pos_color = "#22c55e"   # 绿：高仓位
+    elif position_max >= 40: pos_color = "#f59e0b"   # 黄
+    elif position_max >= 15: pos_color = "#f97316"   # 橙
+    else:                    pos_color = "#ef4444"   # 红：空仓
+
+    # 行动标签颜色
+    if golden_pit:          act_color, act_bg = "#15803d", "#dcfce7"
+    elif frenzy:            act_color, act_bg = "#b91c1c", "#fee2e2"
+    elif action_label in ("定投/加仓", "加倍买入"):
+                            act_color, act_bg = "#15803d", "#dcfce7"
+    elif action_label in ("清仓/空仓", "观望/减仓"):
+                            act_color, act_bg = "#b45309", "#fef3c7"
+    else:                   act_color, act_bg = "#374151", "#f3f4f6"
+
+    # 信号原因列表（用 div 而不是 ul/li，避免 Streamlit markdown 泄露标签）
+    import html as _html
+    reasons_html = "".join(
+        f'<div style="font-size:11px; color:#4b5563; margin:2px 0; padding-left:4px;">▸ {_html.escape(r)}</div>'
+        for r in reasons
+    )
+    if not reasons_html:
+        reasons_html = '<div style="font-size:11px; color:#9ca3af;">暂无信号</div>'
+
+    # 黄金坑 / 狂热大徽章
+    alert_badges = ""
+    if golden_pit:
+        alert_badges += '<span style="background:#16a34a; color:white; padding:3px 10px; border-radius:10px; font-size:11px; font-weight:600; margin-right:4px;">🎯 黄金坑！</span>'
+    if frenzy:
+        alert_badges += '<span style="background:#dc2626; color:white; padding:3px 10px; border-radius:10px; font-size:11px; font-weight:600; margin-right:4px;">⚠️ 狂热预警</span>'
+
+    # 定投倍数 / 止盈计划
+    extra_html = ""
+    if buy_mult is not None:
+        extra_html += f'<div style="font-size:11px; color:#15803d; font-weight:600; margin-top:4px;">📈 定投倍数: {buy_mult}x</div>'
+
+    block = f"""
+    <div style="
+      background:linear-gradient(135deg, #f8fafc 0%, #ffffff 100%);
+      border:1px solid #e5e7eb; border-radius:10px; padding:12px 14px;
+      margin-top:12px;">
+
+      <!-- 标题栏 -->
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+        <div style="font-size:12px; font-weight:600; color:#374151;">🎯 策略与仓位</div>
+        {alert_badges}
+      </div>
+
+      <!-- 仓位进度条 + 行动标签 -->
+      <div style="display:grid; grid-template-columns:120px 1fr; gap:12px; align-items:center;">
+        <!-- 仓位条 -->
+        <div>
+          <div style="font-size:10px; color:#6b7280;">建议仓位上限</div>
+          <div style="position:relative; height:28px; background:#e5e7eb; border-radius:14px; overflow:hidden; margin-top:3px;">
+            <div style="width:{position_max}%; height:100%; background:{pos_color}; border-radius:14px; transition:width .5s;"></div>
+            <div style="position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+                        font-size:13px; font-weight:700; color:#ffffff; text-shadow:0 1px 2px rgba(0,0,0,.2);">
+              {position_max}%
+            </div>
+          </div>
+        </div>
+        <!-- 行动指令 -->
+        <div>
+          <div style="font-size:10px; color:#6b7280;">核心行动指令</div>
+          <div style="background:{act_bg}; color:{act_color}; padding:6px 12px; border-radius:8px;
+                      font-size:15px; font-weight:700; margin-top:3px; display:inline-block;">
+            {action_label}
+          </div>
+          {extra_html}
+        </div>
+      </div>
+
+      <!-- 信号原因 -->
+      <div style="margin-top:10px;">
+        <div style="font-size:10px; color:#6b7280; margin-bottom:2px;">为什么给出这个建议：</div>
+        <div>{reasons_html}</div>
+      </div>
+    </div>"""
+    return block
+
+
+def _render_strategy_block_placeholder() -> str:
+    """策略未启用时的占位块（v1 旧 schema 降级）"""
+    return f"""
+    <div style="background:#f3f4f6; border-radius:10px; padding:12px 14px; margin-top:12px;
+                font-size:12px; color:#9ca3af; text-align:center;">
+      🔒 策略引擎未启用<br>
+      <span style="font-size:10px;">请先运行 python runner_plus.py 生成 v2 schema</span>
+    </div>"""
+
+
+# ------------------------------------------------------------
+# 多维卡片渲染（已加策略板块）
 # ------------------------------------------------------------
 
 def render_index_card(ind: dict) -> None:
     """v2.0 多维估值卡片"""
+    import html as _html
+    esc = _html.escape  # 防御性转义所有从 ind 取的字符串值
+
     # --- 核心值 ---
     temp_primary = ind.get("composite_temperature")  # 三元加权（新）
     temp_old     = ind.get("temperature")             # 双因子（兼容）
@@ -179,12 +290,12 @@ def render_index_card(ind: dict) -> None:
 
     thermometer = _thermometer_bar(temp_display, color) if temp_display is not None else ""
 
-    # --- 预警标签 ---
+    # --- 预警标签（warnings 文本也要 esc 防御）---
     warn_html = ""
     warnings = ind.get("warnings", [])
     if warnings:
         warn_items = "".join(
-            f'<div style="background:#fef2f2; color:#b91c1c; padding:3px 10px; border-radius:8px; font-size:11px; margin:2px 0;">⚠️ {w}</div>'
+            f'<div style="background:#fef2f2; color:#b91c1c; padding:3px 10px; border-radius:8px; font-size:11px; margin:2px 0;">⚠️ {esc(w)}</div>'
             for w in warnings
         )
         warn_html = f'<div style="margin-top:8px;">{warn_items}</div>'
@@ -206,7 +317,7 @@ def render_index_card(ind: dict) -> None:
           </div>
           {_mini_bar("ERP 历史分位", erp_pct, "#0ea5e9", negative=True)}
           <div style="font-size:10px; color:#64748b;">
-            当前 10Y 国债收益率: <b>{ind.get('current_yield_10y', '--')}%</b>
+            当前 10Y 国债收益率: <b>{esc(str(ind.get('current_yield_10y', '--')))}%</b>
           </div>
         </div>"""
     else:
@@ -249,9 +360,9 @@ def render_index_card(ind: dict) -> None:
       <!-- 顶部：名称 + 状态 + 区域 -->
       <div style="display:flex; justify-content:space-between; align-items:flex-start;">
         <div>
-          <div style="font-size:16px; font-weight:600; color:#111827;">{ind['name']}</div>
+          <div style="font-size:16px; font-weight:600; color:#111827;">{esc(str(ind['name']))}</div>
           <div style="font-size:12px; color:#6b7280; margin-top:2px;">
-            {ind.get('code','')} · 数据日 {ind.get('latest_date','--')} · 样本 {ind.get('sample_years',0):.1f}年
+            {esc(str(ind.get('code','')))} · 数据日 {esc(str(ind.get('latest_date','--')))} · 样本 {ind.get('sample_years',0):.1f}年
           </div>
         </div>
         <div style="text-align:right;">
@@ -299,9 +410,14 @@ def render_index_card(ind: dict) -> None:
       <div style="margin-top:8px; display:flex; gap:4px; flex-wrap:wrap;">
         {"".join(badges)}
       </div>
+
+      <!-- 🎯 策略与仓位板块 -->
+      {_render_strategy_block(ind) if ind.get("strategy") else _render_strategy_block_placeholder()}
     </div>"""
 
-    st.markdown(card_html, unsafe_allow_html=True)
+    # 用 components.v1.html 而非 st.markdown，避免 Streamlit markdown 引擎
+    # 对长 HTML（6000+ 字符，50 个 div 嵌套）做白名单过滤导致整体降级为 code block
+    st.components.v1.html(card_html, height=900, scrolling=True)
 
 
 # ------------------------------------------------------------
