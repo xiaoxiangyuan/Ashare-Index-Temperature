@@ -1,0 +1,85 @@
+name: 每日更新板块指数温度
+
+# 与 update_index_temperature.yml（宽基专用）并行跑
+# 目标：遍历 SECTOR_REGISTRY 所有指数，输出 cache_sector.json
+
+on:
+  schedule:
+    # 北京时间 16:00（收盘+4h，确保所有数据源刷新完毕）
+    - cron: '0 8 * * 1-5'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sector-update:
+    name: 板块温度采集 + 回测快照
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt --quiet
+          python -c "import akshare, pandas, numpy; print(f'✅ akshare={akshare.__version__}, pandas={pandas.__version__}')"
+
+      # ---- 主采集：cache_sector.json ----
+      - name: Run runner_sector.py
+        id: run
+        run: |
+          python runner_sector.py
+          echo "exit_code=$?"
+        continue-on-error: true
+
+      - name: Log results
+        run: |
+          echo "ok=${{ steps.run.outputs.ok }}, failed=${{ steps.run.outputs.failed }}"
+
+      # ---- 提交板块缓存 ----
+      - name: Commit cache_sector.json
+        if: steps.run.outputs.exit_code == '0' || steps.run.outputs.exit_code == '1'
+        run: |
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
+          git add cache_sector.json
+          if git diff --cached --quiet; then
+            echo "cache_sector.json 无变化，跳过 commit"
+          else
+            git commit -m "chore: 更新板块温度 $(date +%Y-%m-%d) ok=${{ steps.run.outputs.ok }} fail=${{ steps.run.outputs.failed }}"
+            git push || echo "push 失败"
+          fi
+
+      # ---- 可选：宽基 Mock 回测快照（对比用）----
+      - name: 回测宽基 Mock（验证策略逻辑）
+        run: |
+          echo "=== 沪深300 Mock 回测 ==="
+          python backtest.py --index 000300 --window 60 --mock --legacy 2>&1 | tail -5 || true
+          echo "=== 中证银行 板块自适应 Mock 回测 ==="
+          python backtest.py --index 000947 --window 60 --mock 2>&1 | tail -5 || true
+
+      # ---- Artifact 保留 30 天 ----
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: sector_cache_${{ github.run_number }}
+          path: |
+            cache_sector.json
+            backtest_output/*.parquet
+          retention-days: 30
+        continue-on-error: true
+
+      # ---- 告警 ----
+      - name: 告警（全部失败）
+        if: steps.run.outputs.failed == steps.run.outputs.ok && steps.run.outputs.ok != '0'
+        run: |
+          echo "::warning::板块温度 runner_sector.py 全部失败，请检查数据源"
