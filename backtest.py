@@ -1,15 +1,18 @@
 """
-历史回测 —— 温度+拥挤度（仅温度）倒金字塔策略
-===========================================
-数据源：乐咕乐股 PE/PB 月频（含收盘价） + 10Y 国债日频 → 下采样到月
-回测标的：沪深300 (000300) 为主
-频率：月频（每月末计算信号，下月初按开盘价成交）
-初始资金：100,000 元
-交易成本：买卖各 0.1%
+历史回测 —— 温度倒金字塔策略（支持宽基 + 板块自适应估值引擎）
+===========================================================
+v3: 引入 sector_engine，根据板块类型自动切换估值因子权重
+  broad(宽基) → PE40% + PB40% + ERP20%  [原逻辑]
+  finance_cycle(金融) → PB60% + PE20% + 股息率20%
+  consumer(消费) → PE50% + PB30% + ROE20%
+  growth(成长) → PS50% + 拥挤度50%
+  cycle(周期) → PB45% + PE35% + 股息率20%
 
 用法:
-  python backtest.py --index 000300 --window 60   # 沪深300, 60月滚动窗口
-  python backtest.py --index 000905 --window 60   # 中证500
+  python backtest.py --index 000300 --window 60 --mock           # Mock 沪深300
+  python backtest.py --index 000947 --window 60 --mock           # Mock 中证银行 (金融周期)
+  python backtest.py --index 931724 --window 60 --mock           # Mock 中证半导体 (成长)
+  python backtest.py --index 000300 --window 60                   # 真实数据
 """
 
 from __future__ import annotations
@@ -22,6 +25,14 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+
+# === v3 新增: 自适应板块引擎 ===
+try:
+    from sector_engine import SectorTempEngine, price_based_temperature
+    from config import get_sector_config, SECTOR_REGISTRY
+    _HAS_SECTOR = True
+except ImportError:
+    _HAS_SECTOR = False
 
 logger = logging.getLogger("backtest")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s",
@@ -157,6 +168,83 @@ def build_backtest_dataset(index_code: str, window_months: int = 60,
     df = df.iloc[window_months-1 : -1].reset_index(drop=True)
 
     logger.info(f"✅ 回测数据集: {len(df)} 月, {df['date'].iloc[0].date()} ~ {df['date'].iloc[-1].date()}")
+    return df
+
+
+def build_sector_dataset(index_code: str, window_months: int = 60,
+                         use_mock: bool = False) -> pd.DataFrame:
+    """
+    v3 板块自适应数据集：用 SectorTempEngine 计算温度，自动拉价格历史
+    兼容所有板块类型（宽基/金融/消费/成长/周期）
+    """
+    if not _HAS_SECTOR:
+        logger.error("❌ sector_engine 未安装，请检查")
+        sys.exit(1)
+
+    cfg = get_sector_config(index_code)
+    logger.info(f"🎯 板块自适应 | index={index_code} | category={cfg.category}")
+    logger.info(f"   权重: {' + '.join(f'{f.weight:.0%}·{f.name}' for f in cfg.factors)}")
+
+    # 1. 温度时间序列（用 SectorTempEngine）
+    engine = SectorTempEngine(index_code, window_months, use_mock=use_mock)
+    temp_result = engine.run()
+    if len(temp_result.dates) == 0:
+        logger.error("❌ 温度引擎无输出")
+        sys.exit(1)
+
+    temp_df = pd.DataFrame({
+        "date": temp_result.dates,
+        "temp": temp_result.temperature,
+    })
+
+    # 2. 拉价格历史（不管真实还是 Mock）
+    if use_mock:
+        # Mock 模式：构造合成价格
+        np.random.seed(42 + hash(index_code) % 1000)
+        n = len(temp_result.dates)
+        t = np.linspace(0, 4 * np.pi, n)
+        price = 2000 * np.exp(0.003 * t) * (1 + 0.4 * np.sin(t * 0.8))
+        price = price + np.random.normal(0, price * 0.02, n)
+        price_df = pd.DataFrame({
+            "date": temp_result.dates,
+            "price": price,
+        })
+    else:
+        # 真实价格（用中证历史行情，所有指数都有）
+        price_ser = engine.loader.fetch_price_history()
+        if price_ser is None:
+            # 用价格兜底温度的指数自身历史
+            logger.warning("⚠️ 价格历史也失败，无法构造回测数据集")
+            sys.exit(1)
+        price_df = price_ser.reset_index()
+        price_df.columns = ["date", "price"]
+        price_df["date"] = pd.to_datetime(price_df["date"])
+
+    # 3. 合并温度 + 价格
+    df = pd.merge(temp_df, price_df, on="date", how="inner")
+    df = df.sort_values("date").reset_index(drop=True)
+    logger.info(f"🔗 合并后: {len(df)} 月, {df['date'].iloc[0].date()} ~ {df['date'].iloc[-1].date()}")
+
+    # 4. 仓位上限（同原逻辑）
+    def _cap(t):
+        if pd.isna(t): return np.nan
+        if t <= 20:  return 100
+        if t <= 40:  return 70
+        if t <= 60:  return 40
+        if t <= 80:  return 15
+        return 0
+    df["position_cap"] = df["temp"].apply(_cap)
+
+    # 5. 下月开盘价近似（用当月收盘）
+    df["next_price"] = df["price"].shift(-1)
+
+    # 6. 去掉预热 + 最后一行
+    df = df.dropna(subset=["price", "temp"]).reset_index(drop=True)
+    df = df.iloc[window_months - 1 : -1].reset_index(drop=True)
+
+    logger.info(f"✅ 板块回测数据集: {len(df)} 月, {df['date'].iloc[0].date()} ~ {df['date'].iloc[-1].date()}")
+    for w in temp_result.warnings:
+        logger.info(f"   {w}")
     return df
 
 
@@ -380,19 +468,34 @@ def calc_metrics(result: dict, benchmark_df: pd.DataFrame) -> dict:
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--index", default="000300", choices=list(INDEX_CFG.keys()))
+    # 指数不再限制为 choices，接受任意板块代码
+    p.add_argument("--index", default="000300",
+                   help="指数代码（宽基 000300/000905/000852, 板块 000947/000945/931724 等）")
     p.add_argument("--window", type=int, default=60, help="滚动分位窗口(月)")
     p.add_argument("--capital", type=float, default=100_000.0)
     p.add_argument("--cost", type=float, default=0.001, help="单边交易成本")
     p.add_argument("--force", action="store_true")
     p.add_argument("--mock", action="store_true",
                    help="跳过网络请求，用合成数据验证回测逻辑")
+    p.add_argument("--legacy", action="store_true",
+                   help="使用旧版固定 PE40+PB40+ERP20 权重逻辑（仅限宽基）")
     args = p.parse_args()
 
-    logger.info(f"🏁 回测 {INDEX_CFG[args.index]['label']}, 窗口={args.window}月")
+    # v3: 自动选择引擎
+    if args.legacy or args.index in INDEX_CFG:
+        label = INDEX_CFG.get(args.index, {}).get("label", args.index)
+        logger.info(f"🏁 旧版固定权重模式 | {label}")
+        df = build_backtest_dataset(args.index, args.window, use_mock=args.mock)
+    elif _HAS_SECTOR:
+        cfg = get_sector_config(args.index)
+        logger.info(f"🏁 v3 板块自适应回测 | index={args.index} | category={cfg.category}")
+        df = build_sector_dataset(args.index, args.window, use_mock=args.mock)
+    else:
+        logger.error("❌ 未知指数且 sector_engine 不可用")
+        sys.exit(1)
 
-    # 数据准备
-    df = build_backtest_dataset(args.index, args.window, use_mock=args.mock)
+    label = INDEX_CFG.get(args.index, {}).get("label",
+             get_sector_config(args.index).category if _HAS_SECTOR else args.index)
 
     # 回测
     result = run_backtest(df, args.capital, args.cost)
@@ -402,7 +505,7 @@ def main():
 
     # --- 打印 ---
     logger.info("\n" + "=" * 60)
-    logger.info(f"📊 回测结果 — {INDEX_CFG[args.index]['label']}")
+    logger.info(f"📊 回测结果 — {label} ({args.index})")
     logger.info("=" * 60)
     for k, v in metrics.items():
         logger.info(f"  {k:<20}: {v}")
