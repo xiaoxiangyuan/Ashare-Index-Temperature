@@ -119,8 +119,20 @@ def build_backtest_dataset(index_code: str, window_months: int = 60,
         return _build_mock_dataset(window_months)
 
     cfg = INDEX_CFG[index_code]
-    pe_pb = fetch_pe_pb(cfg["ak_name"])
-    bond  = fetch_bond_monthly()
+    # 尝试拉 PE/PB，失败则降级到价格兜底
+    try:
+        pe_pb = fetch_pe_pb(cfg["ak_name"])
+    except Exception as e:
+        logger.warning(f"⚠️ legacy PE/PB 拉取失败: {e}")
+        logger.warning("🔄 降级为 build_sector_dataset (价格兜底)")
+        return build_sector_dataset(index_code, window_months, use_mock=False)
+
+    try:
+        bond = fetch_bond_monthly()
+    except Exception as e:
+        logger.warning(f"⚠️ legacy 国债拉取失败: {e}")
+        logger.warning("🔄 降级为 build_sector_dataset (价格兜底)")
+        return build_sector_dataset(index_code, window_months, use_mock=False)
 
     # 合并
     df = pd.merge(pe_pb, bond, on="date", how="inner")
