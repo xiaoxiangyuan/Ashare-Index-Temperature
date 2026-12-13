@@ -1,0 +1,427 @@
+"""
+历史回测 —— 温度+拥挤度（仅温度）倒金字塔策略
+===========================================
+数据源：乐咕乐股 PE/PB 月频（含收盘价） + 10Y 国债日频 → 下采样到月
+回测标的：沪深300 (000300) 为主
+频率：月频（每月末计算信号，下月初按开盘价成交）
+初始资金：100,000 元
+交易成本：买卖各 0.1%
+
+用法:
+  python backtest.py --index 000300 --window 60   # 沪深300, 60月滚动窗口
+  python backtest.py --index 000905 --window 60   # 中证500
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+logger = logging.getLogger("backtest")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s",
+                    datefmt="%H:%M:%S")
+
+_CACHE = Path(__file__).parent / "_cache_backtest"
+_CACHE.mkdir(exist_ok=True)
+
+
+# ================================================================
+# 1. 数据获取
+# ================================================================
+
+INDEX_CFG = {
+    "000300": {"ak_name": "沪深300", "label": "沪深300"},
+    "000905": {"ak_name": "中证500", "label": "中证500"},
+    "000016": {"ak_name": "上证50", "label": "上证50"},
+    "000852": {"ak_name": "中证1000", "label": "中证1000"},
+}
+
+
+def fetch_pe_pb(ak_name: str, force: bool = False) -> pd.DataFrame:
+    """拉取乐咕乐股 PE + PB 月频，合并成单表"""
+    import akshare as ak
+    cache = _CACHE / f"pe_pb_{ak_name}.parquet"
+
+    if cache.exists() and not force:
+        df = pd.read_parquet(cache)
+        logger.info(f"📦 PE/PB 缓存: {df.shape} 条")
+        return df
+
+    logger.info(f"📥 拉取 {ak_name} PE 历史 ...")
+    pe = ak.stock_index_pe_lg(symbol=ak_name)
+    logger.info(f"📥 拉取 {ak_name} PB 历史 ...")
+    pb = ak.stock_index_pb_lg(symbol=ak_name)
+
+    pe_out = pe[["日期", "指数", "滚动市盈率"]].rename(
+        columns={"日期": "date", "指数": "price", "滚动市盈率": "pe"})
+    pb_out = pb[["日期", "市净率"]].rename(columns={"日期": "date", "市净率": "pb"})
+
+    df = pd.merge(pe_out, pb_out, on="date", how="inner")
+    df["date"] = pd.to_datetime(df["date"])
+    df = df.sort_values("date").reset_index(drop=True)
+    df = df.dropna(subset=["price", "pe", "pb"])
+
+    df.to_parquet(cache, index=False)
+    logger.info(f"✅ {ak_name}: {df['date'].iloc[0].date()} ~ {df['date'].iloc[-1].date()}, {len(df)}条")
+    return df
+
+
+def fetch_bond_monthly(force: bool = False) -> pd.DataFrame:
+    """拉 10Y 国债收益率日频 → 下采样到月末"""
+    import akshare as ak
+    cache = _CACHE / "bond_10y_monthly.parquet"
+
+    if cache.exists() and not force:
+        df = pd.read_parquet(cache)
+        logger.info(f"📦 国债缓存: {df.shape} 条")
+        return df
+
+    logger.info("📥 拉取 10Y 国债收益率 ...")
+    raw = ak.bond_zh_us_yield_em()
+    df = raw[["日期", "中国国债收益率10年"]].copy()
+    df.columns = ["date", "yield_10y"]
+    df["date"] = pd.to_datetime(df["date"])
+    df = df.dropna().sort_values("date").reset_index(drop=True)
+    # 取每月最后一个交易日
+    df = df.set_index("date").resample("ME").last().dropna().reset_index()
+
+    df.to_parquet(cache, index=False)
+    logger.info(f"✅ 国债月频: {df['date'].iloc[0].date()} ~ {df['date'].iloc[-1].date()}, {len(df)}条")
+    return df
+
+
+def build_backtest_dataset(index_code: str, window_months: int = 60,
+                           use_mock: bool = False) -> pd.DataFrame:
+    """
+    合并 PE/PB + 国债 → 按月对齐 → 滚动计算历史分位 → 历史温度
+    滚动窗口默认 60 个月（5年）
+    use_mock=True 时跳过网络请求，用 mock 数据验证回测逻辑
+    """
+    if use_mock:
+        logger.warning("🧪 使用 MOCK 数据验证回测逻辑（跳过网络请求）")
+        return _build_mock_dataset(window_months)
+
+    cfg = INDEX_CFG[index_code]
+    pe_pb = fetch_pe_pb(cfg["ak_name"])
+    bond  = fetch_bond_monthly()
+
+    # 合并
+    df = pd.merge(pe_pb, bond, on="date", how="inner")
+    df = df.sort_values("date").reset_index(drop=True)
+    logger.info(f"🔗 合并后: {len(df)} 月, {df['date'].iloc[0].date()} ~ {df['date'].iloc[-1].date()}")
+
+    # --- 滚动分位计算（核心！）---
+    def _rolling_pct(series: pd.Series, window: int) -> pd.Series:
+        """用 pandas 把当前值混进过去 window 个月一起排名"""
+        pcts = []
+        for i in range(len(series)):
+            if i < window - 1:
+                pcts.append(np.nan)
+                continue
+            win = series.iloc[i - window + 1 : i + 1]
+            cur = series.iloc[i]
+            pcts.append(float((win <= cur).sum() / len(win) * 100))
+        return pd.Series(pcts, index=series.index, name="pct")
+
+    logger.info(f"🧮 滚动分位计算 (窗口={window_months}月) ...")
+    df["pe_pct"]  = _rolling_pct(df["pe"],  window_months)
+    df["pb_pct"]  = _rolling_pct(df["pb"],  window_months)
+
+    # ERP 分位：滚动算 ERP 再算分位
+    df["erp"] = 1.0 / df["pe"] - df["yield_10y"] / 100.0
+    df["erp_pct"] = _rolling_pct(df["erp"], window_months)
+
+    # 三元加权温度
+    df["temp"] = df["pe_pct"] * 0.4 + df["pb_pct"] * 0.4 + df["erp_pct"] * 0.2
+
+    # 仓位上限（与 strategy.py 一致）
+    def _cap(t):
+        if pd.isna(t): return np.nan
+        if t <= 20:  return 100
+        if t <= 40:  return 70
+        if t <= 60:  return 40
+        if t <= 80:  return 15
+        return 0
+    df["position_cap"] = df["temp"].apply(_cap)
+
+    # 下一列：下月开盘价（用当月收盘价近似）
+    df["next_price"] = df["price"].shift(-1)
+
+    # 去掉有 NaN 的前 window_months 行（预热期）和最后一行（无 next_price）
+    df = df.iloc[window_months-1 : -1].reset_index(drop=True)
+
+    logger.info(f"✅ 回测数据集: {len(df)} 月, {df['date'].iloc[0].date()} ~ {df['date'].iloc[-1].date()}")
+    return df
+
+
+def _build_mock_dataset(window_months: int = 60, n_years: int = 15) -> pd.DataFrame:
+    """
+    构造 mock 数据：用沪深300月频价格路径 + 合成 PE/PB/国债
+    覆盖 2010~2025 约 180 个月，包含 2015 牛市、2018 熊市、2022-2024 下跌
+    """
+    np.random.seed(42)
+    n = n_years * 12
+    dates = pd.date_range("2010-01-31", periods=n, freq="ME")
+
+    # 合成价格：牛市+熊市+震荡
+    t = np.linspace(0, 6 * np.pi, n)
+    trend = np.linspace(2800, 4000, n)
+    cycle1 = 1800 * np.sin(t * 0.8)      # 大周期（2015牛、2018熊）
+    cycle2 = 800 * np.sin(t * 2 + 1)     # 中周期
+    noise = np.random.normal(0, 150, n)
+    price = trend + cycle1 + cycle2 + noise
+    price = np.maximum(price, 1800)      # 下限
+
+    # 合成 PE（价格相关 + 噪声）
+    pe_base = price / 280 + np.random.normal(0, 1.2, n)
+    pe = np.maximum(pe_base, 6)
+
+    # 合成 PB（简单关联）
+    pb = pe * 0.12 + np.random.normal(0, 0.1, n)
+    pb = np.maximum(pb, 0.7)
+
+    # 合成 10Y 国债（2-4% 间波动）
+    yield_10y = 3.0 + 1.0 * np.sin(t * 0.3 + 0.5) + np.random.normal(0, 0.1, n)
+
+    df = pd.DataFrame({
+        "date": dates, "price": price, "pe": pe, "pb": pb, "yield_10y": yield_10y,
+    })
+
+    # 复用同一套滚动分位 + 温度计算
+    def _rolling_pct(series, window):
+        pcts = []
+        for i in range(len(series)):
+            if i < window - 1:
+                pcts.append(np.nan); continue
+            win = series.iloc[i - window + 1 : i + 1]
+            pcts.append(float((win <= series.iloc[i]).sum() / len(win) * 100))
+        return pd.Series(pcts, index=series.index)
+
+    df["pe_pct"] = _rolling_pct(df["pe"], window_months)
+    df["pb_pct"] = _rolling_pct(df["pb"], window_months)
+    df["erp"] = 1.0 / df["pe"] - df["yield_10y"] / 100.0
+    df["erp_pct"] = _rolling_pct(df["erp"], window_months)
+    df["temp"] = df["pe_pct"] * 0.4 + df["pb_pct"] * 0.4 + df["erp_pct"] * 0.2
+
+    def _cap(t):
+        if pd.isna(t): return np.nan
+        if t <= 20:  return 100
+        if t <= 40:  return 70
+        if t <= 60:  return 40
+        if t <= 80:  return 15
+        return 0
+    df["position_cap"] = df["temp"].apply(_cap)
+    df["next_price"] = df["price"].shift(-1)
+
+    df = df.iloc[window_months-1 : -1].reset_index(drop=True)
+    logger.info(f"🧪 mock 数据集: {len(df)} 月")
+    return df
+
+
+# ================================================================
+# 2. 回测引擎
+# ================================================================
+
+@dataclass
+class Trade:
+    date: pd.Timestamp
+    action: str        # "BUY" / "SELL" / "HOLD"
+    shares: float
+    price: float
+    cost: float        # 交易成本
+    note: str = ""
+
+
+def run_backtest(df: pd.DataFrame, initial_capital: float = 100_000.0,
+                 trade_cost: float = 0.001) -> dict:
+    """
+    核心回测循环（月频）
+    - 每月末：根据本月 temp 计算信号
+    - 下月初：按 next_price 成交
+    - 温度 <= 30 且仓位 < 上限  → 买入 amount = total_value × (100-temp)/100 × 0.05
+    - 温度 >= 70 → 卖出 10% 持仓
+    - 每次买卖扣 0.1% 成本
+    """
+    capital = initial_capital        # 可用现金
+    shares  = 0.0                    # 持仓份数（指数无股数概念，用份额）
+    trades: list[Trade] = []
+    equity_curve = []                # (date, total_value)
+
+    for _, row in df.iterrows():
+        date = row["date"]
+        price = row["price"]          # 本月收盘价 = 当月可用作成交价
+        next_price = row["next_price"]
+        temp = row["temp"]
+        cap = row["position_cap"]
+
+        # 总资产
+        total_value = capital + shares * price
+        equity_curve.append({"date": date, "value": total_value, "temp": temp,
+                             "capital": capital, "shares": shares,
+                             "position_pct": (shares * price / total_value * 100) if total_value > 0 else 0})
+
+        if pd.isna(temp):
+            continue
+
+        # 当前仓位 %
+        cur_pos = (shares * price / total_value * 100) if total_value > 0 else 0
+
+        # --- 买入（左侧定投）---
+        if temp <= 30 and cur_pos < cap:
+            multiplier = (100 - temp) / 100.0   # 0.7 ~ 1.0
+            invest_pct = 0.05 * multiplier        # 每次最多 5% × 系数
+            invest_amount = total_value * invest_pct
+            invest_amount = min(invest_amount, capital)
+
+            if invest_amount > 100:
+                cost_buy = invest_amount * trade_cost
+                capital -= (invest_amount + cost_buy)
+                buy_shares = invest_amount / price
+                shares += buy_shares
+                trades.append(Trade(
+                    date=date, action="BUY", shares=buy_shares,
+                    price=price, cost=cost_buy,
+                    note=f"temp={temp:.1f}° ≤30, 投入={invest_amount:.0f}, 倍率={multiplier:.2f}"))
+
+        # --- 卖出（右侧止盈）---
+        elif temp >= 70 and shares > 0:
+            sell_pct = 0.10                      # 每次卖 10% 持仓
+            sell_shares = shares * sell_pct
+            gross = sell_shares * price
+            cost_sell = gross * trade_cost
+            capital += (gross - cost_sell)
+            shares -= sell_shares
+            trades.append(Trade(
+                date=date, action="SELL", shares=sell_shares,
+                price=price, cost=cost_sell,
+                note=f"temp={temp:.1f}° ≥70, 卖10%持仓={sell_shares:.0f}份额"))
+
+    # --- 最终状态 ---
+    final_value = capital + shares * df["price"].iloc[-1]
+    return {
+        "final_value": final_value,
+        "trades": trades,
+        "equity": pd.DataFrame(equity_curve),
+        "initial_capital": initial_capital,
+    }
+
+
+# ================================================================
+# 3. 指标计算
+# ================================================================
+
+def calc_metrics(result: dict, benchmark_df: pd.DataFrame) -> dict:
+    equity = result["equity"]
+    initial = result["initial_capital"]
+    final = result["final_value"]
+    trades = result["trades"]
+    dates = equity["date"]
+    values = equity["value"].values
+
+    # --- 基本收益 ---
+    total_ret = (final - initial) / initial
+    n_years = (dates.iloc[-1] - dates.iloc[0]).days / 365.25
+    cagr = (final / initial) ** (1 / n_years) - 1 if n_years > 0 else np.nan
+
+    # --- 基准 Buy&Hold ---
+    bench_start = benchmark_df["price"].iloc[0]
+    bench_final = benchmark_df["price"].iloc[-1]
+    bench_ret = (bench_final / bench_start) - 1
+    bench_cagr = bench_final ** (1 / n_years) / bench_start ** (1 / n_years) - 1 if n_years > 0 else np.nan
+
+    # --- 最大回撤 ---
+    peak = np.maximum.accumulate(values)
+    dd = (values - peak) / peak
+    max_dd = dd.min()
+    max_dd_idx = int(np.argmin(dd))
+    # 找峰值位置
+    peak_idx = int(np.argmax(values[:max_dd_idx + 1])) if max_dd_idx > 0 else 0
+    max_dd_start = dates.iloc[peak_idx] if peak_idx < len(dates) else dates.iloc[0]
+    max_dd_end   = dates.iloc[max_dd_idx]
+
+    # --- 夏普比率（月频 → 年化）---
+    rets = pd.Series(values).pct_change().dropna()
+    sharpe = (rets.mean() / rets.std()) * np.sqrt(12) if rets.std() > 0 else np.nan
+
+    # --- 胜率（按交易次数）---
+    closed_trades = []
+    # 简化：统计每次 BUY 后到下一次 SELL 的盈亏
+    # 更简单：统计 SELL 次数（每笔 sell 对应一次已实现盈亏）
+    n_sell = sum(1 for t in trades if t.action == "SELL")
+    n_buy = sum(1 for t in trades if t.action == "BUY")
+
+    return {
+        "initial_capital": f"{initial:,.0f}",
+        "final_value": f"{final:,.0f}",
+        "strategy_total_ret": f"{total_ret*100:.1f}%",
+        "benchmark_total_ret": f"{bench_ret*100:.1f}%",
+        "excess_ret":          f"{(total_ret-bench_ret)*100:.1f}%",
+        "n_years": f"{n_years:.1f}",
+        "cagr": f"{cagr*100:.2f}%",
+        "bench_cagr": f"{bench_cagr*100:.2f}%",
+        "max_drawdown": f"{max_dd*100:.1f}%",
+        "max_dd_start": str(max_dd_start.date()) if hasattr(max_dd_start, 'date') else str(max_dd_start),
+        "max_dd_end":   str(max_dd_end.date())   if hasattr(max_dd_end, 'date')   else str(max_dd_end),
+        "sharpe": f"{sharpe:.2f}",
+        "n_buys": n_buy,
+        "n_sells": n_sell,
+    }
+
+
+# ================================================================
+# 入口
+# ================================================================
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--index", default="000300", choices=list(INDEX_CFG.keys()))
+    p.add_argument("--window", type=int, default=60, help="滚动分位窗口(月)")
+    p.add_argument("--capital", type=float, default=100_000.0)
+    p.add_argument("--cost", type=float, default=0.001, help="单边交易成本")
+    p.add_argument("--force", action="store_true")
+    p.add_argument("--mock", action="store_true",
+                   help="跳过网络请求，用合成数据验证回测逻辑")
+    args = p.parse_args()
+
+    logger.info(f"🏁 回测 {INDEX_CFG[args.index]['label']}, 窗口={args.window}月")
+
+    # 数据准备
+    df = build_backtest_dataset(args.index, args.window, use_mock=args.mock)
+
+    # 回测
+    result = run_backtest(df, args.capital, args.cost)
+
+    # 指标
+    metrics = calc_metrics(result, df)
+
+    # --- 打印 ---
+    logger.info("\n" + "=" * 60)
+    logger.info(f"📊 回测结果 — {INDEX_CFG[args.index]['label']}")
+    logger.info("=" * 60)
+    for k, v in metrics.items():
+        logger.info(f"  {k:<20}: {v}")
+    logger.info(f"\n  总交易次数: {len(result['trades'])}")
+    for t in result["trades"][:10]:
+        logger.info(f"    {t.date.date()}  {t.action:5}  {t.shares:>8.0f}份  @{t.price:>7.2f}  cost={t.cost:>8.2f}  {t.note[:40] if t.note else ''}")
+    if len(result["trades"]) > 10:
+        logger.info(f"    ... 还有 {len(result['trades'])-10} 笔")
+
+    # 保存 equity curve 供阶段2画图
+    out = Path(__file__).parent / "backtest_output"
+    out.mkdir(exist_ok=True)
+    result["equity"].to_parquet(out / f"equity_{args.index}_w{args.window}.parquet", index=False)
+    pd.DataFrame(result["trades"]).to_parquet(out / f"trades_{args.index}_w{args.window}.parquet", index=False)
+    df.to_parquet(out / f"factor_{args.index}_w{args.window}.parquet", index=False)
+    logger.info(f"\n💾 已保存到 {out}/")
+
+    return metrics
+
+
+if __name__ == "__main__":
+    main()
