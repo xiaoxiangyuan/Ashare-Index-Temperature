@@ -24,6 +24,7 @@ st.set_page_config(
 )
 
 CACHE_PATH = Path(__file__).parent / "cache_latest.json"
+CACHE_SECTOR_PATH = Path(__file__).parent / "cache_sector.json"
 
 COLOR_MAP = {"低估": "#22c55e", "中性": "#f59e0b", "高估": "#ef4444",
              "数据不足": "#6b7280", "拉取失败": "#6b7280"}
@@ -47,12 +48,28 @@ def load_cache(path: str) -> dict | None:
         return None
 
 
+@st.cache_data(ttl=60)
+def load_sector_cache(path: str) -> dict | None:
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception as e:
+        logger.warning(f"板块缓存读取失败: {e}")
+        return None
+
+
 def trigger_refresh():
     from runner_plus import run as run_v2
-    import sys
     rc = run_v2(verbose=False, write=True)
     st.cache_data.clear()
     return load_cache(str(CACHE_PATH))
+
+
+def trigger_sector_refresh():
+    from runner_sector import run as run_sector
+    rc = run_sector()
+    st.cache_data.clear()
+    return load_sector_cache(str(CACHE_SECTOR_PATH))
 
 
 # ------------------------------------------------------------
@@ -616,51 +633,305 @@ def render_sidebar_v2():
 
 
 # ------------------------------------------------------------
-# Entry
+# 板块温度地图 Tab 渲染
+# ------------------------------------------------------------
+
+def _sector_temp_color(temp: float) -> str:
+    """板块温度颜色阈值（与宽基一致：≤20 绿，≤40 深绿，40-60 黄，≥80 红）"""
+    if temp <= 20: return "#16a34a"    # 深绿：黄金坑
+    if temp <= 30: return "#22c55e"    # 绿：定投区
+    if temp <= 40: return "#84cc16"    # 浅绿：低估值
+    if temp <= 60: return "#f59e0b"    # 黄：中性
+    if temp <= 75: return "#f97316"    # 橙：偏高
+    return "#dc2626"                   # 红：超热
+
+
+def _render_sector_tile(ind: dict) -> str:
+    """单个板块温度瓦片（HTML，热力风格）"""
+    import html as _html
+    esc = _html.escape
+    temp = ind.get("temperature", 50)
+    color = _sector_temp_color(temp)
+    # 状态徽章
+    status = ind.get("status", "⏳中性")
+    # 因子权重小字
+    factors = ind.get("factors", [])
+    factor_text = " + ".join(
+        f"{int(f['weight']*100)}%·{f['name'].upper()}" for f in factors
+    ) if factors else ""
+    # 数据源标签
+    src = ind.get("source", "估值因子")
+    src_badge = (
+        '<span style="background:#dbeafe; color:#1e40af; padding:1px 6px; border-radius:8px; '
+        'font-size:9px;">估值因子</span>'
+        if src == "估值因子" else
+        '<span style="background:#fef3c7; color:#92400e; padding:1px 6px; border-radius:8px; '
+        'font-size:9px;">价格兜底</span>'
+    )
+    # 历史短标签
+    short_badge = (
+        '<span style="background:#fee2e2; color:#991b1b; padding:1px 6px; border-radius:8px; '
+        'font-size:9px;">历史短</span>'
+        if ind.get("is_short_history") else ""
+    )
+    # 温度计条
+    pct = max(0, min(100, temp))
+    thermometer = f"""
+    <div style="height:5px; background:#e5e7eb; border-radius:3px; margin:6px 0 4px;">
+      <div style="width:{pct}%; height:100%; background:{color}; border-radius:3px; transition:width .4s;"></div>
+    </div>"""
+
+    card_html = f"""
+    <div style="
+      background:white; border-radius:10px; padding:12px 14px;
+      box-shadow:0 1px 4px rgba(0,0,0,.06);
+      border-left:4px solid {color};
+      height:100%;">
+      <!-- 顶部代码 + 类别 -->
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <div style="font-size:11px; color:#6b7280; font-weight:500;">
+          {esc(str(ind['code']))} · {esc(str(ind.get('category_cn','')))}
+        </div>
+        <div style="display:flex; gap:3px;">{src_badge}{short_badge}</div>
+      </div>
+      <!-- 温度大字 + 状态 -->
+      <div style="display:flex; justify-content:space-between; align-items:flex-end; margin-top:4px;">
+        <span style="font-size:32px; font-weight:800; color:{color}; line-height:1;">
+          {temp:.1f}<span style="font-size:16px;">°</span>
+        </span>
+        <span style="font-size:13px; font-weight:600; color:{color};">{status}</span>
+      </div>
+      {thermometer}
+      <!-- 因子权重 + 月份 -->
+      <div style="font-size:10px; color:#9ca3af; margin-top:2px; line-height:1.3;">
+        {factor_text}
+      </div>
+      <div style="font-size:10px; color:#d1d5db; margin-top:1px;">
+        {ind.get('months','--')}月数据{(' · ' + ind['date']) if ind.get('date') else ''}
+      </div>
+    </div>"""
+    return card_html
+
+
+def render_sector_overview(payload: dict, indices: list[dict]) -> None:
+    """板块概览指标卡"""
+    hot = [i for i in indices if i["temperature"] >= 75]
+    warn_high = [i for i in indices if 60 <= i["temperature"] < 75]
+    neutral = [i for i in indices if 30 < i["temperature"] < 60]
+    warn_low = [i for i in indices if 20 < i["temperature"] <= 30]
+    golden = [i for i in indices if i["temperature"] <= 20]
+    price_fallback = [i for i in indices if i.get("source") == "价格兜底"]
+
+    c1, c2, c3, c4, c5 = st.columns(5)
+    c1.metric("🎯 黄金坑", len(golden), help="≤ 20° — 左侧大额定投区")
+    c2.metric("🟢 定投区", len(warn_low), help="20° ~ 30° — 左侧分批建仓")
+    c3.metric("🟡 中性", len(neutral), help="30° ~ 60° — 持有观望")
+    c4.metric("🟠 偏高", len(warn_high), help="60° ~ 75° — 右侧减仓")
+    c5.metric("🔴 超热", len(hot), help="≥ 75° — 止盈清仓区")
+
+    # 数据源分布
+    st.caption(f"📌 数据源：估值因子 {len(indices)-len(price_fallback)}/{len(indices)} · 价格兜底 {len(price_fallback)}")
+    st.caption(f"🕐 更新于 {payload.get('generated_at','--')}")
+
+
+def render_sector_tiles_by_category(indices: list[dict],
+                                     categories_filter: list[str] | None = None,
+                                     sort_order: str = "温度升序") -> None:
+    """按类别分组渲染板块温度瓦片网格"""
+    from collections import defaultdict
+    import html as _html
+
+    # 过滤 + 排序
+    if categories_filter:
+        indices = [i for i in indices if i["category_cn"] in categories_filter]
+
+    reverse = (sort_order == "温度降序")
+    indices = sorted(indices, key=lambda i: i["temperature"], reverse=reverse)
+
+    # 按类别分组（保持预定义顺序）
+    cat_order = ["宽基", "金融周期", "消费医药", "科技成长", "强周期"]
+    grouped: dict[str, list] = defaultdict(list)
+    for i in indices:
+        grouped[i["category_cn"]].append(i)
+
+    cat_emoji = {"宽基": "🏛️", "金融周期": "🏦", "消费医药": "🛒",
+                 "科技成长": "🚀", "强周期": "⚙️"}
+
+    for cat_name in cat_order:
+        if cat_name not in grouped or not grouped[cat_name]:
+            continue
+        items = grouped[cat_name]
+
+        st.markdown(
+            f"**{cat_emoji.get(cat_name,'📌')} {cat_name}** "
+            f"<span style='color:#9ca3af; font-size:12px;'>（{len(items)} 个指数）</span>",
+            unsafe_allow_html=True)
+
+        n_cols = 4
+        for row_start in range(0, len(items), n_cols):
+            row_items = items[row_start : row_start + n_cols]
+            cols = st.columns(n_cols)
+            for col, ind in zip(cols, row_items):
+                with col:
+                    st.components.v1.html(
+                        _render_sector_tile(ind), height=130, scrolling=False)
+
+
+def render_sector_detail_table(indices: list[dict]) -> None:
+    """板块明细表"""
+    with st.expander("📋 全部板块温度明细表", expanded=False):
+        rows = []
+        for i in indices:
+            rows.append({
+                "代码": i["code"],
+                "类别": i["category_cn"],
+                "温度": f"{i['temperature']:.1f}°",
+                "状态": i["status"],
+                "数据月份": i["months"],
+                "数据源": i["source"],
+                "历史短": "⚠️" if i.get("is_short_history") else "",
+                "因子权重": " + ".join(
+                    f"{int(f['weight']*100)}%·{f['name']}" for f in i.get("factors", [])) or "--",
+                "日期": i.get("date", "--"),
+            })
+        df = pd.DataFrame(rows)
+        st.dataframe(df, use_container_width=True, hide_index=True, height=400)
+
+
+def render_sector_tab() -> None:
+    """Tab2 完整渲染"""
+    st.markdown("""
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+      <div>
+        <h3 style="margin:0;">📊 板块温度地图</h3>
+        <span style="color:#6b7280; font-size:13px;">
+          5 大类自适应权重 · 46 个板块指数 · 温度越低越便宜
+        </span>
+      </div>
+    </div>
+    """, unsafe_allow_html=True)
+    st.divider()
+
+    # 加载数据
+    payload = load_sector_cache(str(CACHE_SECTOR_PATH))
+    if payload is None:
+        st.error("""
+        ❌ 找不到 `cache_sector.json`。
+
+        请先运行：
+        ```powershell
+        python runner_sector.py
+        ```
+        """)
+        return
+
+    indices = payload.get("indices", [])
+    if not indices:
+        st.warning("板块缓存存在但为空。")
+        return
+
+    # === 过滤器 ===
+    col_f1, col_f2, col_f3 = st.columns([2, 2, 1])
+    with col_f1:
+        all_cats = sorted({i["category_cn"] for i in indices})
+        categories_filter = st.multiselect(
+            "过滤类别", all_cats, default=all_cats,
+            help="空选 = 全部类别")
+        if not categories_filter:
+            categories_filter = None
+    with col_f2:
+        all_statuses = sorted({i["status"] for i in indices})
+        status_filter = st.multiselect(
+            "过滤状态", all_statuses, default=all_statuses,
+            help="定投 / 中性 / 超热")
+        if not status_filter:
+            status_filter = None
+    with col_f3:
+        sort_order = st.radio("排序", ["温度升序", "温度降序"],
+                              index=0, label_visibility="collapsed")
+
+    # === 概览 ===
+    render_sector_overview(payload, indices)
+
+    # === 分组瓦片 ===
+    render_sector_tiles_by_category(
+        [i for i in indices if status_filter is None or i["status"] in status_filter],
+        categories_filter, sort_order)
+
+    # === 明细表 ===
+    render_sector_detail_table(indices)
+
+
+def render_sector_sidebar():
+    with st.sidebar:
+        st.divider()
+        st.header("🗺️ 板块地图")
+        if st.button("🔄 板块数据刷新", key="btn_sector_refresh",
+                     use_container_width=True):
+            with st.spinner("正在拉取全板块温度..."):
+                trigger_sector_refresh()
+            st.success("✅ 已刷新！")
+            time.sleep(0.6)
+            st.rerun()
+        st.caption("📂 缓存文件：cache_sector.json")
+        st.caption("🤖 GitHub Actions 每日 16:00 自动更新")
+
+        with st.expander("📐 板块类型配置"):
+            st.markdown("""
+            | 类别 | 因子权重 |
+            |------|---------|
+            | 🏛️ 宽基 | PE 40% + PB 40% + ERP 20% |
+            | 🏦 金融周期 | PB 60% + PE 20% + 股息率 20% |
+            | 🛒 消费医药 | PE 50% + PB 30% + ROE 20% |
+            | 🚀 科技成长 | PS 50% + 拥挤度 50% |
+            | ⚙️ 强周期 | PB 45% + PE 35% + 股息率 20% |
+            """)
+
+
+# ------------------------------------------------------------
+# 入口
 # ------------------------------------------------------------
 
 def main():
     render_sidebar_v2()
+    render_sector_sidebar()
 
-    payload = load_cache(str(CACHE_PATH))
-    if payload is None:
-        st.error("""
-        ❌ 找不到 `cache_latest.json`。
+    # --- Tab 切换 ---
+    tab1, tab2 = st.tabs([
+        "🌡️ 指数温度表（宽基）",
+        "🗺️ 板块温度地图（全板块）",
+    ])
 
-        请先运行：
-        ```powershell
-        python runner_plus.py
-        ```
-        """)
-        st.stop()
+    with tab1:
+        payload = load_cache(str(CACHE_PATH))
+        if payload is None:
+            st.error("""
+            ❌ 找不到 `cache_latest.json`。请先运行 `python runner_plus.py`
+            """)
+            st.stop()
+        indices = payload.get("indices", [])
+        if not indices:
+            st.warning("缓存文件存在但 indices 为空。")
+            st.stop()
+        has_composite = any(i.get("composite_temperature") is not None for i in indices)
+        render_freshness_banner(payload, indices)
+        render_header(payload)
+        if has_composite:
+            render_summary_v2(indices)
+        else:
+            low = [i for i in indices if i.get("status") == "低估"]
+            mid = [i for i in indices if i.get("status") == "中性"]
+            high = [i for i in indices if i.get("status") == "高估"]
+            c1, c2, c3, c4 = st.columns(4)
+            c1.metric("🟢 低估", len(low))
+            c2.metric("🟡 中性", len(mid))
+            c3.metric("🔴 高估", len(high))
+            c4.metric("📊 总数", len(indices))
+        render_cards_section(indices)
+        render_detail_table_v2(indices)
 
-    indices = payload.get("indices", [])
-    if not indices:
-        st.warning("缓存文件存在但 indices 为空，请检查数据源。")
-        st.stop()
-
-    # 自动识别 schema 版本
-    has_composite = any(i.get("composite_temperature") is not None for i in indices)
-
-    render_freshness_banner(payload, indices)
-    render_header(payload)
-
-    if has_composite:
-        render_summary_v2(indices)
-    else:
-        # 兼容旧 schema
-        low = [i for i in indices if i.get("status") == "低估"]
-        mid = [i for i in indices if i.get("status") == "中性"]
-        high = [i for i in indices if i.get("status") == "高估"]
-        c1, c2, c3, c4 = st.columns(4)
-        c1.metric("🟢 低估", len(low))
-        c2.metric("🟡 中性", len(mid))
-        c3.metric("🔴 高估", len(high))
-        c4.metric("📊 总数", len(indices))
-        st.info("💡 当前使用旧 schema，建议先运行 `python runner_plus.py` 升级到 v2.0")
-
-    render_cards_section(indices)
-    render_detail_table_v2(indices)
+    with tab2:
+        render_sector_tab()
 
 
 if __name__ == "__main__":
