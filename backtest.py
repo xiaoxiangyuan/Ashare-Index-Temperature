@@ -151,6 +151,11 @@ def build_backtest_dataset(index_code: str, window_months: int = 60,
     # 三元加权温度
     df["temp"] = df["pe_pct"] * 0.4 + df["pb_pct"] * 0.4 + df["erp_pct"] * 0.2
 
+    # === 工程级加固 Fix 2+3: MA20 + peak + drawdown ===
+    df["MA20"] = df["price"].rolling(window=min(20, len(df)), min_periods=5).mean()
+    df["peak"] = df["price"].cummax()
+    df["drawdown"] = (df["price"] - df["peak"]) / df["peak"] * 100
+
     # 仓位上限（与 strategy.py 一致）
     def _cap(t):
         if pd.isna(t): return np.nan
@@ -224,6 +229,11 @@ def build_sector_dataset(index_code: str, window_months: int = 60,
     df = pd.merge(temp_df, price_df, on="date", how="inner")
     df = df.sort_values("date").reset_index(drop=True)
     logger.info(f"🔗 合并后: {len(df)} 月, {df['date'].iloc[0].date()} ~ {df['date'].iloc[-1].date()}")
+
+    # === 工程级加固 Fix 2+3: 先算好辅助列 ===
+    df["MA20"] = df["price"].rolling(window=min(20, len(df)), min_periods=5).mean()
+    df["peak"] = df["price"].cummax()
+    df["drawdown"] = (df["price"] - df["peak"]) / df["peak"] * 100  # 负值
 
     # 4. 仓位上限（同原逻辑）
     def _cap(t):
@@ -329,69 +339,126 @@ class Trade:
 def run_backtest(df: pd.DataFrame, initial_capital: float = 100_000.0,
                  trade_cost: float = 0.001) -> dict:
     """
-    核心回测循环（月频）
-    - 每月末：根据本月 temp 计算信号
-    - 下月初：按 next_price 成交
-    - 温度 <= 30 且仓位 < 上限  → 买入 amount = total_value × (100-temp)/100 × 0.05
-    - 温度 >= 70 → 卖出 10% 持仓
-    - 每次买卖扣 0.1% 成本
+    核心回测循环（月频）— 工程级加固版
+
+    ✅ Fix 2 定投防枯竭（网格买入步长）:
+        temp ≤ 30  且 cur_pos < cap
+        AND (上一次买入不存在 OR (temp <= last_buy_temp - 5) OR (price <= last_buy_price * 0.95))
+        → 买入 amount = total_value × (100-temp)/100 × 0.03   ← 从 5% 降至 3%，更细的网格
+
+    ✅ Fix 3 移动止盈（温度+价格双因子确认）:
+        temp ≥ 70  且 price < MA20（跌破20月均线）  OR  拥挤度高（mock 用 MA20 替代）
+        → 卖出 20% 持仓（从 10% 提高到 20%，更果断）
     """
-    capital = initial_capital        # 可用现金
-    shares  = 0.0                    # 持仓份数（指数无股数概念，用份额）
+    capital = initial_capital
+    shares  = 0.0
     trades: list[Trade] = []
-    equity_curve = []                # (date, total_value)
+    equity_curve = []
+
+    # === Fix 2: 网格买入状态机 ===
+    last_buy_temp: float | None = None     # 上一次买入温度
+    last_buy_price: float | None = None    # 上一次买入价格
+    total_buy_amount: float = 0.0          # 累计已投入
+
+    # === Fix 3: 移动止盈状态机 ===
+    cooldown_after_sell: int = 0           # 卖后冷却（避免追涨）
+    OBSERVE_TEMP = 70.0                    # 进入观察区阈值
 
     for _, row in df.iterrows():
         date = row["date"]
-        price = row["price"]          # 本月收盘价 = 当月可用作成交价
-        next_price = row["next_price"]
+        price = row["price"]
         temp = row["temp"]
         cap = row["position_cap"]
+        ma20 = row.get("MA20")
 
-        # 总资产
         total_value = capital + shares * price
         equity_curve.append({"date": date, "value": total_value, "temp": temp,
                              "capital": capital, "shares": shares,
                              "position_pct": (shares * price / total_value * 100) if total_value > 0 else 0})
 
-        if pd.isna(temp):
+        if pd.isna(temp) or pd.isna(cap):
             continue
 
-        # 当前仓位 %
         cur_pos = (shares * price / total_value * 100) if total_value > 0 else 0
 
-        # --- 买入（左侧定投）---
-        if temp <= 30 and cur_pos < cap:
-            multiplier = (100 - temp) / 100.0   # 0.7 ~ 1.0
-            invest_pct = 0.05 * multiplier        # 每次最多 5% × 系数
-            invest_amount = total_value * invest_pct
-            invest_amount = min(invest_amount, capital)
+        # === Fix 2: 网格买入 ===
+        # 1) 基本条件（温度 + 仓位）
+        can_buy_basic = (temp <= 30) and (cur_pos < cap) and (capital > 100)
+        # 2) 步长条件（温度差 ≥ 5度 OR 价格跌 ≥ 5%）
+        if can_buy_basic:
+            if last_buy_temp is None:
+                step_ok = True
+                step_reason = "首笔买入"
+            else:
+                temp_diff_ok = (last_buy_temp is not None and temp <= last_buy_temp - 5)
+                price_drop_ok = (last_buy_price is not None and price <= last_buy_price * 0.95)
+                step_ok = temp_diff_ok or price_drop_ok
+                if temp_diff_ok:
+                    step_reason = f"温度步长 OK ({temp:.1f}° ≤ {last_buy_temp:.1f}°-5)"
+                elif price_drop_ok:
+                    step_reason = f"价格步长 OK ({price:.0f} ≤ {last_buy_price*0.95:.0f})"
+                else:
+                    step_reason = (f"步长未达: temp {temp:.1f}° vs last {last_buy_temp:.1f}°"
+                                   f" (需 -5°) 或 price {price:.0f} vs last {last_buy_price*0.95:.0f}")
+            # 3) 实际买入
+            if step_ok:
+                multiplier = (100 - temp) / 100.0
+                invest_amount = total_value * 0.03 * multiplier  # ← 3% 网格
+                invest_amount = min(invest_amount, capital)
+                if invest_amount > 100:
+                    cost_buy = invest_amount * trade_cost
+                    capital -= (invest_amount + cost_buy)
+                    buy_shares = invest_amount / price
+                    shares += buy_shares
+                    last_buy_temp = float(temp)
+                    last_buy_price = float(price)
+                    total_buy_amount += invest_amount
+                    trades.append(Trade(
+                        date=date, action="BUY", shares=buy_shares,
+                        price=price, cost=cost_buy,
+                        note=(f"[网格] temp={temp:.1f} cap={cap} | "
+                              f"invest={invest_amount:.0f} (3%x{multiplier:.2f}) | "
+                              f"{step_reason} | last_buy_temp={last_buy_temp:.1f}")))
 
-            if invest_amount > 100:
-                cost_buy = invest_amount * trade_cost
-                capital -= (invest_amount + cost_buy)
-                buy_shares = invest_amount / price
-                shares += buy_shares
+        # === Fix 3: 移动止盈（温度 + 价格双确认）===
+        # 进入观察区：temp ≥ 70
+        # 触发卖出：temp ≥ 70  AND  (price < MA20  OR  冷却=0)
+        # 卖后冷却 3 个月，避免连续卖
+        if cooldown_after_sell > 0:
+            cooldown_after_sell -= 1
+
+        if shares > 0 and temp >= OBSERVE_TEMP and cooldown_after_sell == 0:
+            # 双因子确认
+            price_below_ma = (ma20 is not None and not np.isnan(ma20) and price < ma20)
+            trigger_note = f"price {price:.0f} vs MA20 {ma20:.0f}" if ma20 is not None else "MA20 不可用"
+
+            if price_below_ma:
+                # 确认触发 → 卖出 20% 持仓
+                sell_pct = 0.20
+                sell_shares = shares * sell_pct
+                gross = sell_shares * price
+                cost_sell = gross * trade_cost
+                capital += (gross - cost_sell)
+                shares -= sell_shares
+                cooldown_after_sell = 3          # 冷却 3 个月
+                # 卖出后重置买入锚点 — 下次买入可以从新温度开始
+                last_buy_temp = None
+                last_buy_price = None
                 trades.append(Trade(
-                    date=date, action="BUY", shares=buy_shares,
-                    price=price, cost=cost_buy,
-                    note=f"temp={temp:.1f}° ≤30, 投入={invest_amount:.0f}, 倍率={multiplier:.2f}"))
+                    date=date, action="SELL", shares=sell_shares,
+                    price=price, cost=cost_sell,
+                    note=(f"[止盈] temp={temp:.1f} >=70 + MA20跌破 | "
+                          f"sell {sell_pct*100:.0f}%={sell_shares:.0f} | {trigger_note}")))
+            else:
+                # 在观察区但 MA20 上方 → 持仓不动（"观察中"状态）
+                pass
+        elif shares > 0 and temp >= OBSERVE_TEMP and cooldown_after_sell > 0:
+            # 冷却期内不追加卖出
+            pass
 
-        # --- 卖出（右侧止盈）---
-        elif temp >= 70 and shares > 0:
-            sell_pct = 0.10                      # 每次卖 10% 持仓
-            sell_shares = shares * sell_pct
-            gross = sell_shares * price
-            cost_sell = gross * trade_cost
-            capital += (gross - cost_sell)
-            shares -= sell_shares
-            trades.append(Trade(
-                date=date, action="SELL", shares=sell_shares,
-                price=price, cost=cost_sell,
-                note=f"temp={temp:.1f}° ≥70, 卖10%持仓={sell_shares:.0f}份额"))
-
-    # --- 最终状态 ---
     final_value = capital + shares * df["price"].iloc[-1]
+    logger.info(f"  🛒 累计买入投入: ¥{total_buy_amount:,.0f} | "
+                f"总交易次数: {len(trades)} | 冷却机制: 卖后3月")
     return {
         "final_value": final_value,
         "trades": trades,

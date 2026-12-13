@@ -100,8 +100,28 @@ class FactorLoader:
         # 下采样到月末（如果是日频）
         if src.freq == "daily":
             ser = ser.resample("ME").last().dropna()
-        # 过滤极值（PE>500 或负太多明显异常）
-        ser = ser[(ser > -100) & (ser < 1000)]
+        # === 数据清洗（工程级加固） ===
+        # PE/PS 严格清洗：<=0 或 >500 置 NaN
+        if factor_name in ("pe", "ps"):
+            ser = ser.where((ser > 0) & (ser <= 500))
+        # PB：<=0 或 >50 置 NaN
+        elif factor_name == "pb":
+            ser = ser.where((ser > 0) & (ser <= 50))
+        # ERP：负值在 -20 以内 OK（正常股债性价比为负），但 >20 明显异常
+        elif factor_name == "erp":
+            ser = ser.where((ser > -20) & (ser < 20))
+        # 股息率：0-15% 合理区间
+        elif factor_name == "dividend_yield":
+            ser = ser.where((ser > 0) & (ser <= 15))
+        # ROE：0-50% 合理
+        elif factor_name == "roe":
+            ser = ser.where((ser > 0) & (ser <= 50))
+        # 拥挤度/换手率：0-100 或 0-20
+        elif factor_name in ("crowding", "turnover"):
+            ser = ser.where((ser >= 0) & (ser <= 20))
+        # 通用兜底
+        else:
+            ser = ser[(ser > -100) & (ser < 1000)]
         return ser.dropna()
 
     def _mock(self, factor_name: str) -> pd.Series:
