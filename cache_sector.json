@@ -1,0 +1,468 @@
+{
+  "generated_at": "2026-12-15 04:37:46",
+  "total": 17,
+  "ok": 17,
+  "failed": 29,
+  "indices": [
+    {
+      "code": "000300",
+      "category": "broad",
+      "category_cn": "宽基",
+      "temperature": 44.4,
+      "status": "⏳中性",
+      "months": 253,
+      "source": "价格兜底",
+      "is_short_history": false,
+      "warnings": [
+        "⚠️ 估值因子全部不可用，已切换为【价格波动温度】兜底（精度较低）"
+      ],
+      "factors": [
+        {
+          "name": "pe",
+          "weight": 0.4
+        },
+        {
+          "name": "pb",
+          "weight": 0.4
+        },
+        {
+          "name": "erp",
+          "weight": 0.2
+        }
+      ],
+      "date": "2026-12-31"
+    },
+    {
+      "code": "000905",
+      "category": "broad",
+      "category_cn": "宽基",
+      "temperature": 42.9,
+      "status": "⏳中性",
+      "months": 253,
+      "source": "价格兜底",
+      "is_short_history": false,
+      "warnings": [
+        "⚠️ 估值因子全部不可用，已切换为【价格波动温度】兜底（精度较低）"
+      ],
+      "factors": [
+        {
+          "name": "pe",
+          "weight": 0.4
+        },
+        {
+          "name": "pb",
+          "weight": 0.4
+        },
+        {
+          "name": "erp",
+          "weight": 0.2
+        }
+      ],
+      "date": "2026-12-31"
+    },
+    {
+      "code": "000852",
+      "category": "broad",
+      "category_cn": "宽基",
+      "temperature": 36.9,
+      "status": "⏳中性",
+      "months": 253,
+      "source": "价格兜底",
+      "is_short_history": false,
+      "warnings": [
+        "⚠️ 估值因子全部不可用，已切换为【价格波动温度】兜底（精度较低）"
+      ],
+      "factors": [
+        {
+          "name": "pe",
+          "weight": 0.4
+        },
+        {
+          "name": "pb",
+          "weight": 0.4
+        },
+        {
+          "name": "erp",
+          "weight": 0.2
+        }
+      ],
+      "date": "2026-12-31"
+    },
+    {
+      "code": "000016",
+      "category": "broad",
+      "category_cn": "宽基",
+      "temperature": 65.5,
+      "status": "⏳中性",
+      "months": 253,
+      "source": "价格兜底",
+      "is_short_history": false,
+      "warnings": [
+        "⚠️ 估值因子全部不可用，已切换为【价格波动温度】兜底（精度较低）"
+      ],
+      "factors": [
+        {
+          "name": "pe",
+          "weight": 0.4
+        },
+        {
+          "name": "pb",
+          "weight": 0.4
+        },
+        {
+          "name": "erp",
+          "weight": 0.2
+        }
+      ],
+      "date": "2026-12-31"
+    },
+    {
+      "code": "000813",
+      "category": "broad",
+      "category_cn": "宽基",
+      "temperature": 24.6,
+      "status": "🟢定投",
+      "months": 253,
+      "source": "价格兜底",
+      "is_short_history": false,
+      "warnings": [
+        "⚠️ 估值因子全部不可用，已切换为【价格波动温度】兜底（精度较低）"
+      ],
+      "factors": [
+        {
+          "name": "pe",
+          "weight": 0.4
+        },
+        {
+          "name": "pb",
+          "weight": 0.4
+        },
+        {
+          "name": "erp",
+          "weight": 0.2
+        }
+      ],
+      "date": "2026-12-31"
+    },
+    {
+      "code": "000947",
+      "category": "finance_cycle",
+      "category_cn": "金融周期",
+      "temperature": 97.9,
+      "status": "🔥超热",
+      "months": 253,
+      "source": "价格兜底",
+      "is_short_history": false,
+      "warnings": [
+        "⚠️ 估值因子全部不可用，已切换为【价格波动温度】兜底（精度较低）"
+      ],
+      "factors": [
+        {
+          "name": "pb",
+          "weight": 0.6
+        },
+        {
+          "name": "pe",
+          "weight": 0.2
+        },
+        {
+          "name": "dividend_yield",
+          "weight": 0.2
+        }
+      ],
+      "date": "2026-12-31"
+    },
+    {
+      "code": "H30184",
+      "category": "finance_cycle",
+      "category_cn": "金融周期",
+      "temperature": 33.7,
+      "status": "⏳中性",
+      "months": 253,
+      "source": "价格兜底",
+      "is_short_history": false,
+      "warnings": [
+        "⚠️ 估值因子全部不可用，已切换为【价格波动温度】兜底（精度较低）"
+      ],
+      "factors": [
+        {
+          "name": "pb",
+          "weight": 0.6
+        },
+        {
+          "name": "pe",
+          "weight": 0.2
+        },
+        {
+          "name": "dividend_yield",
+          "weight": 0.2
+        }
+      ],
+      "date": "2026-12-31"
+    },
+    {
+      "code": "000950",
+      "category": "finance_cycle",
+      "category_cn": "金融周期",
+      "temperature": 53.0,
+      "status": "⏳中性",
+      "months": 253,
+      "source": "价格兜底",
+      "is_short_history": false,
+      "warnings": [
+        "⚠️ 估值因子全部不可用，已切换为【价格波动温度】兜底（精度较低）"
+      ],
+      "factors": [
+        {
+          "name": "pb",
+          "weight": 0.6
+        },
+        {
+          "name": "pe",
+          "weight": 0.2
+        },
+        {
+          "name": "dividend_yield",
+          "weight": 0.2
+        }
+      ],
+      "date": "2026-12-31"
+    },
+    {
+      "code": "000948",
+      "category": "finance_cycle",
+      "category_cn": "金融周期",
+      "temperature": 3.6,
+      "status": "🟢定投",
+      "months": 253,
+      "source": "价格兜底",
+      "is_short_history": false,
+      "warnings": [
+        "⚠️ 估值因子全部不可用，已切换为【价格波动温度】兜底（精度较低）"
+      ],
+      "factors": [
+        {
+          "name": "pb",
+          "weight": 0.6
+        },
+        {
+          "name": "pe",
+          "weight": 0.2
+        },
+        {
+          "name": "dividend_yield",
+          "weight": 0.2
+        }
+      ],
+      "date": "2026-12-31"
+    },
+    {
+      "code": "000819",
+      "category": "finance_cycle",
+      "category_cn": "金融周期",
+      "temperature": 33.1,
+      "status": "⏳中性",
+      "months": 253,
+      "source": "价格兜底",
+      "is_short_history": false,
+      "warnings": [
+        "⚠️ 估值因子全部不可用，已切换为【价格波动温度】兜底（精度较低）"
+      ],
+      "factors": [
+        {
+          "name": "pb",
+          "weight": 0.6
+        },
+        {
+          "name": "pe",
+          "weight": 0.2
+        },
+        {
+          "name": "dividend_yield",
+          "weight": 0.2
+        }
+      ],
+      "date": "2026-12-31"
+    },
+    {
+      "code": "000945",
+      "category": "consumer",
+      "category_cn": "消费医药",
+      "temperature": 34.7,
+      "status": "⏳中性",
+      "months": 253,
+      "source": "价格兜底",
+      "is_short_history": false,
+      "warnings": [
+        "⚠️ 估值因子全部不可用，已切换为【价格波动温度】兜底（精度较低）"
+      ],
+      "factors": [
+        {
+          "name": "pe",
+          "weight": 0.5
+        },
+        {
+          "name": "pb",
+          "weight": 0.3
+        },
+        {
+          "name": "roe",
+          "weight": 0.2
+        }
+      ],
+      "date": "2026-12-31"
+    },
+    {
+      "code": "000933",
+      "category": "consumer",
+      "category_cn": "消费医药",
+      "temperature": 19.6,
+      "status": "🟢定投",
+      "months": 253,
+      "source": "价格兜底",
+      "is_short_history": false,
+      "warnings": [
+        "⚠️ 估值因子全部不可用，已切换为【价格波动温度】兜底（精度较低）"
+      ],
+      "factors": [
+        {
+          "name": "pe",
+          "weight": 0.5
+        },
+        {
+          "name": "pb",
+          "weight": 0.3
+        },
+        {
+          "name": "roe",
+          "weight": 0.2
+        }
+      ],
+      "date": "2026-12-31"
+    },
+    {
+      "code": "931068",
+      "category": "consumer",
+      "category_cn": "消费医药",
+      "temperature": 26.0,
+      "status": "🟢定投",
+      "months": 253,
+      "source": "价格兜底",
+      "is_short_history": false,
+      "warnings": [
+        "⚠️ 估值因子全部不可用，已切换为【价格波动温度】兜底（精度较低）"
+      ],
+      "factors": [
+        {
+          "name": "pe",
+          "weight": 0.5
+        },
+        {
+          "name": "pb",
+          "weight": 0.3
+        },
+        {
+          "name": "roe",
+          "weight": 0.2
+        }
+      ],
+      "date": "2026-12-31"
+    },
+    {
+      "code": "931724",
+      "category": "growth",
+      "category_cn": "科技成长",
+      "temperature": 100.0,
+      "status": "🔥超热",
+      "months": 61,
+      "source": "价格兜底",
+      "is_short_history": false,
+      "warnings": [
+        "⚠️ 估值因子全部不可用，已切换为【价格波动温度】兜底（精度较低）"
+      ],
+      "factors": [
+        {
+          "name": "ps",
+          "weight": 0.5
+        },
+        {
+          "name": "crowding",
+          "weight": 0.5
+        }
+      ],
+      "date": "2026-12-31"
+    },
+    {
+      "code": "931865",
+      "category": "growth",
+      "category_cn": "科技成长",
+      "temperature": 43.9,
+      "status": "⏳中性",
+      "months": 111,
+      "source": "价格兜底",
+      "is_short_history": false,
+      "warnings": [
+        "⚠️ 估值因子全部不可用，已切换为【价格波动温度】兜底（精度较低）"
+      ],
+      "factors": [
+        {
+          "name": "ps",
+          "weight": 0.5
+        },
+        {
+          "name": "crowding",
+          "weight": 0.5
+        }
+      ],
+      "date": "2026-12-31"
+    },
+    {
+      "code": "H30353",
+      "category": "growth",
+      "category_cn": "科技成长",
+      "temperature": 32.4,
+      "status": "⏳中性",
+      "months": 253,
+      "source": "价格兜底",
+      "is_short_history": false,
+      "warnings": [
+        "⚠️ 估值因子全部不可用，已切换为【价格波动温度】兜底（精度较低）"
+      ],
+      "factors": [
+        {
+          "name": "ps",
+          "weight": 0.5
+        },
+        {
+          "name": "crowding",
+          "weight": 0.5
+        }
+      ],
+      "date": "2026-12-31"
+    },
+    {
+      "code": "930713",
+      "category": "growth",
+      "category_cn": "科技成长",
+      "temperature": 39.3,
+      "status": "⏳中性",
+      "months": 164,
+      "source": "价格兜底",
+      "is_short_history": false,
+      "warnings": [
+        "⚠️ 估值因子全部不可用，已切换为【价格波动温度】兜底（精度较低）"
+      ],
+      "factors": [
+        {
+          "name": "ps",
+          "weight": 0.5
+        },
+        {
+          "name": "crowding",
+          "weight": 0.5
+        }
+      ],
+      "date": "2026-12-31"
+    }
+  ]
+}
