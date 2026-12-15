@@ -28,13 +28,15 @@
       "dividend_yield": null,
       "crowding_percentile": null,
       "status": "低估",
-      "warnings": [],
+      "warnings": [
+        "stale: PE/PB fetch 全部 Retry 耗尽: string indices must be integers, not 'str'"
+      ],
       "is_proxy": true,
       "proxy_note": "乐咕乐股无创业板指原始数据，用创业板50代理",
       "sample_years": 17.1,
       "sample_insufficient": false,
       "latest_date": "2026-12-11",
-      "stale": false,
+      "stale": true,
       "error": "",
       "strategy": {
         "suggested_position_max": 70,
@@ -68,13 +70,15 @@
       "dividend_yield": null,
       "crowding_percentile": null,
       "status": "中性",
-      "warnings": [],
+      "warnings": [
+        "stale: PE/PB fetch 全部 Retry 耗尽: string indices must be integers, not 'str'"
+      ],
       "is_proxy": false,
       "proxy_note": "",
       "sample_years": 12.1,
       "sample_insufficient": false,
       "latest_date": "2026-12-11",
-      "stale": false,
+      "stale": true,
       "error": "",
       "strategy": {
         "suggested_position_max": 40,
@@ -107,13 +111,15 @@
       "dividend_yield": null,
       "crowding_percentile": 73.54,
       "status": "中性",
-      "warnings": [],
+      "warnings": [
+        "stale: PE/PB fetch 全部 Retry 耗尽: string indices must be integers, not 'str'"
+      ],
       "is_proxy": false,
       "proxy_note": "",
       "sample_years": 21.6,
       "sample_insufficient": false,
       "latest_date": "2026-12-11",
-      "stale": false,
+      "stale": true,
       "error": "",
       "strategy": {
         "suggested_position_max": 40,
@@ -146,13 +152,15 @@
       "dividend_yield": null,
       "crowding_percentile": 89.82,
       "status": "中性",
-      "warnings": [],
+      "warnings": [
+        "stale: PE/PB fetch 全部 Retry 耗尽: string indices must be integers, not 'str'"
+      ],
       "is_proxy": false,
       "proxy_note": "",
       "sample_years": 19.9,
       "sample_insufficient": false,
       "latest_date": "2026-12-11",
-      "stale": false,
+      "stale": true,
       "error": "",
       "strategy": {
         "suggested_position_max": 15,
@@ -185,13 +193,15 @@
       "dividend_yield": null,
       "crowding_percentile": null,
       "status": "中性",
-      "warnings": [],
+      "warnings": [
+        "stale: PE/PB fetch 全部 Retry 耗尽: string indices must be integers, not 'str'"
+      ],
       "is_proxy": false,
       "proxy_note": "",
       "sample_years": 21.9,
       "sample_insufficient": false,
       "latest_date": "2026-12-11",
-      "stale": false,
+      "stale": true,
       "error": "",
       "strategy": {
         "suggested_position_max": 15,
@@ -204,5 +214,7 @@
         "frenzy_alert": false
       }
     }
-  ]
+  ],
+  "_stale_note": "PE/PB fetch 全部 Retry 耗尽: string indices must be integers, not 'str'",
+  "_stale_time": "2026-12-15 03:55:17"
 }
