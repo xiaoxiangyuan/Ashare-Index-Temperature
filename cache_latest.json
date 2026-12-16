@@ -30,6 +30,7 @@
       "status": "低估",
       "warnings": [
         "stale: PE/PB fetch 全部 Retry 耗尽: string indices must be integers, not 'str'",
+        "stale: PE/PB fetch 全部 Retry 耗尽: string indices must be integers, not 'str'",
         "stale: PE/PB fetch 全部 Retry 耗尽: string indices must be integers, not 'str'"
       ],
       "is_proxy": true,
@@ -73,6 +74,7 @@
       "status": "中性",
       "warnings": [
         "stale: PE/PB fetch 全部 Retry 耗尽: string indices must be integers, not 'str'",
+        "stale: PE/PB fetch 全部 Retry 耗尽: string indices must be integers, not 'str'",
         "stale: PE/PB fetch 全部 Retry 耗尽: string indices must be integers, not 'str'"
       ],
       "is_proxy": false,
@@ -114,6 +116,7 @@
       "crowding_percentile": 73.54,
       "status": "中性",
       "warnings": [
+        "stale: PE/PB fetch 全部 Retry 耗尽: string indices must be integers, not 'str'",
         "stale: PE/PB fetch 全部 Retry 耗尽: string indices must be integers, not 'str'",
         "stale: PE/PB fetch 全部 Retry 耗尽: string indices must be integers, not 'str'"
       ],
@@ -157,6 +160,7 @@
       "status": "中性",
       "warnings": [
         "stale: PE/PB fetch 全部 Retry 耗尽: string indices must be integers, not 'str'",
+        "stale: PE/PB fetch 全部 Retry 耗尽: string indices must be integers, not 'str'",
         "stale: PE/PB fetch 全部 Retry 耗尽: string indices must be integers, not 'str'"
       ],
       "is_proxy": false,
@@ -199,6 +203,7 @@
       "status": "中性",
       "warnings": [
         "stale: PE/PB fetch 全部 Retry 耗尽: string indices must be integers, not 'str'",
+        "stale: PE/PB fetch 全部 Retry 耗尽: string indices must be integers, not 'str'",
         "stale: PE/PB fetch 全部 Retry 耗尽: string indices must be integers, not 'str'"
       ],
       "is_proxy": false,
@@ -221,5 +226,5 @@
     }
   ],
   "_stale_note": "PE/PB fetch 全部 Retry 耗尽: string indices must be integers, not 'str'",
-  "_stale_time": "2026-12-16 03:02:06"
+  "_stale_time": "2026-12-16 18:10:44"
 }
